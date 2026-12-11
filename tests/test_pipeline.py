@@ -235,3 +235,113 @@ def test_stop_before_start_pauses(world):
     world.execute("UPDATE runs SET status='stopping' WHERE id=%s", (rid,))
     run_pipeline(rid)
     assert world.execute("SELECT status FROM runs WHERE id=%s", (rid,)).fetchone()[0] == "paused"
+
+
+class FakeAhrefs:
+    """Фейковий Ahrefs: відповідає на batch-analysis, рахує units як справжній (max(50, 25 × n))."""
+    posts: list = []
+    code = 200
+
+    def __init__(self, key):
+        self.key = key
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+    async def post(self, url, body):
+        from drophunter.ahrefs.client import Reply
+        names = [t["url"] for t in body["targets"]]
+        FakeAhrefs.posts.append(names)
+        if FakeAhrefs.code != 200:
+            return Reply(FakeAhrefs.code, '{"error":"invalid api key"}', {})
+        data = {"example-drop.pl": {"domain_rating": 38, "refdomains": 220, "refdomains_dofollow": 180,
+                                    "backlinks": 2000, "linked_domains": 30, "org_keywords": 12, "org_traffic": 40},
+                "multi-src.pl": {"domain_rating": 41, "refdomains": 9, "refdomains_dofollow": 5,
+                                 "backlinks": 50, "linked_domains": 4000, "org_keywords": 0, "org_traffic": 0}}
+        targets = [{"url": n, **data.get(n, {"domain_rating": 0})} for n in names]
+        units = str(max(50, 25 * len(names)))
+        return Reply(200, __import__("json").dumps({"targets": targets}),
+                     {"x-api-units-cost-total-actual": units, "x-api-units-cost-total": units, "x-api-cache": "miss"})
+
+
+def _set(conn, key, value):
+    import json
+    conn.execute("""INSERT INTO settings (key, value) VALUES (%s, %s)
+                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value""", (key, json.dumps(value)))
+
+
+def _decide(conn, rid, decision):
+    import json
+    conn.execute("UPDATE runs SET status='queued', params = params || %s::jsonb WHERE id=%s",
+                 (json.dumps({"ahrefs": decision, "phase": "ahrefs"}), rid))
+
+
+def test_ahrefs_without_key_is_skipped_and_scored(world, monkeypatch):
+    from drophunter.pipeline.run import run_pipeline
+    monkeypatch.delenv("AHREFS_API_KEY", raising=False)
+    rid = new_run(world, phase="ahrefs")
+    run_pipeline(rid)
+    status, stats = world.execute("SELECT status, stats FROM runs WHERE id=%s", (rid,)).fetchone()
+    assert status == "done" and stats["stages"]["ahrefs"]["status"] == "no_key"
+    badges = world.execute("SELECT badges FROM domains WHERE name='example-drop.pl'").fetchone()[0]
+    assert "little_data" in badges                     # скор є, але лише з CSV
+
+
+def test_ahrefs_confirm_approve_and_budget(world, monkeypatch):
+    from drophunter.ahrefs import client
+    from drophunter.pipeline.run import run_pipeline
+    monkeypatch.delenv("AHREFS_API_KEY", raising=False)
+    monkeypatch.setattr(client, "HTTP_FACTORY", FakeAhrefs)
+    FakeAhrefs.posts, FakeAhrefs.code = [], 200
+    _set(world, "ahrefs.api_key", "test-key")
+    try:
+        # 1) прогін зупиняється й чекає рішення — жодного запиту до Ahrefs
+        rid = new_run(world, phase="ahrefs")
+        run_pipeline(rid)
+        status, stats = world.execute("SELECT status, stats FROM runs WHERE id=%s", (rid,)).fetchone()
+        plan = stats["stages"]["ahrefs"]["plan"]
+        assert status == "confirm" and FakeAhrefs.posts == []
+        assert plan["due"] == 2 and plan["fit"] == 2 and plan["forecast"] == 50
+        # 2) підтвердили → метрики, витрати, скор, плашки
+        _decide(world, rid, "approve")
+        run_pipeline(rid)
+        status, stats = world.execute("SELECT status, stats FROM runs WHERE id=%s", (rid,)).fetchone()
+        assert status == "done", stats
+        assert stats["stages"]["ahrefs"]["units"] == 50 and stats["stages"]["ahrefs"]["done"] == 2
+        assert FakeAhrefs.posts == [["example-drop.pl", "multi-src.pl"]] or \
+            FakeAhrefs.posts == [["multi-src.pl", "example-drop.pl"]]
+        rows = {n: (dr, rd, sc, b) for n, dr, rd, sc, b in world.execute(
+            "SELECT name, ah_dr, ah_refdomains_dofollow, score, badges FROM domains WHERE ah_fetched_at IS NOT NULL")}
+        assert rows["example-drop.pl"][:2] == (38, 180) and "recommended" in rows["example-drop.pl"][3]
+        assert "risky" in rows["multi-src.pl"][3]          # лінкофарм + накрутка DR
+        assert world.execute("SELECT sum(units) FROM api_usage WHERE service='ahrefs'").fetchone()[0] == 50
+        assert world.execute("SELECT count(*) FROM ahrefs_snapshots").fetchone()[0] == 2
+        # 3) повторний прогін: кеш 30 днів → нічого не тягнемо
+        rid = new_run(world, phase="ahrefs")
+        run_pipeline(rid)
+        st = world.execute("SELECT status, stats FROM runs WHERE id=%s", (rid,)).fetchone()
+        assert st[0] == "done" and st[1]["stages"]["ahrefs"]["status"] == "nothing"
+        # 4) бюджет місяця вичерпано → навіть не питаємо, а кажемо про бюджет
+        world.execute("UPDATE domains SET ah_fetched_at = NULL")
+        _set(world, "ahrefs.budget_month", 60)            # 50 уже витрачено, лишилось 10 < мінімуму 50
+        rid = new_run(world, phase="ahrefs")
+        run_pipeline(rid)
+        _decide(world, rid, "approve")
+        run_pipeline(rid)
+        st = world.execute("SELECT status, stats FROM runs WHERE id=%s", (rid,)).fetchone()
+        assert st[1]["stages"]["ahrefs"]["status"] == "budget" and len(FakeAhrefs.posts) == 1
+        # 5) недійсний ключ → зрозуміла помилка, прогін завершується
+        _set(world, "ahrefs.budget_month", 100000)
+        FakeAhrefs.code = 401
+        rid = new_run(world, phase="ahrefs")
+        run_pipeline(rid)
+        _decide(world, rid, "approve")
+        run_pipeline(rid)
+        st = world.execute("SELECT status, stats FROM runs WHERE id=%s", (rid,)).fetchone()
+        assert st[0] == "done" and "доступі" in st[1]["stages"]["ahrefs"]["error"]
+    finally:
+        FakeAhrefs.code = 200
+        world.execute("DELETE FROM settings WHERE key LIKE 'ahrefs.%'")

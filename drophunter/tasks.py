@@ -63,3 +63,27 @@ def nask_deleted(timestamp: int, force: bool = False) -> None:
 @app.task(name="renormalize", queue="import", lock="import")
 def renormalize() -> None:
     importer.renormalize_all()
+
+
+@app.task(name="ahrefs_fetch", queue="ahrefs", lock="ahrefs")
+def ahrefs_fetch(domain_ids: list[int]) -> None:
+    """«Оновити з Ahrefs» для окремих доменів (з картки). Бюджет місяця дотримується."""
+    from drophunter import scoring
+    from drophunter.ahrefs import conf, stage
+    from drophunter.db import SessionLocal, pg_connect
+    from drophunter.settings_store import all_settings, set_setting
+    with SessionLocal() as db:
+        s = all_settings(db)
+    result = {"ids": domain_ids}
+    with pg_connect() as conn:
+        conn.autocommit = True
+        rows = conn.execute("SELECT id, name FROM domains WHERE id = ANY(%s)", (domain_ids,)).fetchall()
+        budget = max(0.0, float(s["ahrefs.budget_month"]) - stage.month_used(conn))
+        try:
+            p = stage.run(conn, rows, conf.api_key(s), budget)
+            result.update(p.as_dict())
+        except stage.AhrefsStop as e:
+            result["error"] = str(e)
+        scoring.rescore(conn, s, [r[0] for r in rows])
+    with SessionLocal() as db:
+        set_setting(db, "ahrefs.last_manual", result)

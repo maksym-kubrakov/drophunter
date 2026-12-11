@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Результати{% endblock %}
+{% block content %}
+{% macro tab(key, label, n) %}
+  <a class="tab" href="?{{ dict(tab=key, sort=('expires' if key == 'soon' else 'score'))|urlencode }}" {% if f.tab == key %}aria-current="true"{% endif %}>{{ label }} <span class="n">{{ n|num }}</span></a>
+{% endmacro %}
+
+<div class="page-head">
+  <div><h2>Результати</h2>
+    <p>Вільні й «скоро звільняться» домени, відсортовані за скором. Наведіть на скор чи плашку — побачите, <b>чому</b>.
+      Позначайте домени статусами — так список лишається робочим.</p></div>
+  <div class="head-actions">
+    <a class="button ghost small" href="/results.csv?{{ qs }}" title="Усі рядки з поточними фільтрами">⇩ CSV</a>
+    <form method="post" action="/results/rescore" class="inline"><button class="ghost small" title="Після зміни ваг у Налаштуваннях">↻ Перерахувати скор</button></form>
+  </div>
+</div>
+
+{% if no_ahrefs %}
+<p class="msg info">{{ no_ahrefs|num }} вільних доменів ще без метрик Ahrefs — їхній скор рахується лише з CSV (плашка «🗂 Мало даних»).
+  Метрики підтягне <a href="/runs">прогін</a> (з вашим підтвердженням витрат).</p>
+{% endif %}
+
+<nav class="tabs">
+  {{ tab('free', 'Вільні', counts.free) }}
+  {{ tab('soon', 'Скоро звільняться', counts.soon) }}
+  {{ tab('mine', 'З моїм статусом', counts.mine) }}
+  {{ tab('all', 'Усі', counts.all) }}
+</nav>
+
+<div class="chips-row">
+  <a class="chip {% if not f.badge %}on{% endif %}" href="?{{ dict(f, badge='')|urlencode }}">Усі плашки</a>
+  {% for k, label in BADGES.items() if badge_counts.get(k) %}
+    <a class="chip {% if f.badge == k %}on{% endif %}" href="?{{ dict(f, badge=k)|urlencode }}">{{ label }} <span class="n">{{ badge_counts[k] }}</span></a>
+  {% endfor %}
+</div>
+
+<form method="get" data-autosubmit>
+  <input type="hidden" name="tab" value="{{ f.tab }}"><input type="hidden" name="badge" value="{{ f.badge }}">
+  <div class="toolbar">
+    <input type="search" name="q" value="{{ f.q }}" placeholder="Пошук у назві…" aria-label="Пошук">
+    <select name="sort" aria-label="Сортування">
+      {% for v, l in [('score','скор ↓'),('dr','DR ↓'),('rd','dofollow-донори ↓'),('traffic','трафік ↓'),('expires','термін реєстрації ↑'),('name','назва А→Я')] %}
+        <option value="{{ v }}" {% if f.sort == v %}selected{% endif %}>Сортувати: {{ l }}</option>{% endfor %}
+    </select>
+    <select name="zone" aria-label="Зона"><option value="">Усі зони</option>
+      {% for z, c in zones %}<option value="{{ z }}" {% if f.zone == z %}selected{% endif %}>.{{ z }} ({{ c }})</option>{% endfor %}
+    </select>
+    <select name="status" aria-label="Мій статус">
+      <option value="">Мій статус: крім відхилених</option>
+      <option value="none" {% if f.status == 'none' %}selected{% endif %}>Без статусу</option>
+      {% for k, l in USER_STATUS.items() %}<option value="{{ k }}" {% if f.status == k %}selected{% endif %}>{{ l }}</option>{% endfor %}
+      <option value="any" {% if f.status == 'any' %}selected{% endif %}>Будь-який (з відхиленими)</option>
+    </select>
+    <input name="min_score" value="{{ f.min_score }}" placeholder="Скор від" size="6" inputmode="numeric" aria-label="Скор від">
+    <span class="spacer"></span>
+    <span class="count">{{ total|num }} знайдено</span>
+  </div>
+</form>
+
+<div class="views-row">
+  {% for v in views %}<span class="chip"><a href="/results?{{ v.qs }}">★ {{ v.name }}</a>
+    <form method="post" action="/results/views/delete" class="inline"><input type="hidden" name="name" value="{{ v.name }}"><button class="x" title="Видалити вигляд">✕</button></form></span>{% endfor %}
+  <details class="save-view"><summary>☆ Зберегти цей вигляд</summary>
+    <form method="post" action="/results/views" class="inline"><input type="hidden" name="qs" value="{{ qs }}">
+      <input name="name" placeholder="Назва, напр. «.pl з DR 30+»" required maxlength="40"><button class="small">Зберегти</button></form>
+  </details>
+</div>
+
+<form method="post" action="/results/bulk" id="bulk">
+<input type="hidden" name="back" value="/results?{{ qs }}">
+<div class="bulkbar" data-bulkbar>
+  <span><b data-bulk-n>0</b> вибрано</span>
+  <select name="action" aria-label="Дія">
+    {% for k, l in USER_STATUS.items() %}<option value="{{ k }}">Позначити: {{ l }}</option>{% endfor %}
+    <option value="clear">Прибрати мій статус</option>
+  </select>
+  <button class="small">Застосувати</button>
+  <button type="button" class="ghost small" data-copy-selected>Копіювати вибрані</button>
+</div>
+<div class="table-wrap">
+<table class="compact results">
+  <thead><tr>
+    <th class="cb"><input type="checkbox" data-check-all aria-label="Вибрати всі"></th>
+    <th>Домен</th><th class="r">Скор</th><th>Плашки</th><th class="r">DR</th><th class="r" title="Dofollow-донори (усі донори)">Донори</th>
+    <th class="r">Трафік</th><th>Доступність</th><th>Мій статус</th>
+  </tr></thead>
+  <tbody>
+  {% for r in rows %}
+    {% set sp = r.score_parts or {} %}
+    <tr class="{{ 'rejected' if r.user_status == 'rejected' }}">
+      <td class="cb"><input type="checkbox" name="ids" value="{{ r.id }}" data-domain-cb="{{ r.name }}" aria-label="Вибрати {{ r.name }}"></td>
+      <td><div class="dom-cell"><a class="dom" href="/domains/{{ r.id }}" data-domain="{{ r.name }}">{{ r.unicode_name or r.name }}</a>
+        <span class="ext"><a href="https://web.archive.org/web/*/{{ r.name }}" target="_blank" rel="noopener noreferrer" title="Web Archive">WA</a>
+          <a href="https://app.ahrefs.com/site-explorer/overview/v2/subdomains/live?target={{ r.name }}" target="_blank" rel="noopener noreferrer" title="Ahrefs">AH</a>
+          <button type="button" data-copy="{{ r.name }}" title="Скопіювати назву">⧉</button></span></div></td>
+      <td class="r">{% if r.score is not none %}
+        <span class="score s{{ (r.score // 20) }}" title="{% for p in sp.get('parts', []) %}{{ p.label }}: {{ p.value }} → {{ p.points|round(1) }} з {{ p.max|int }}
+{% endfor %}{% for p in sp.get('penalties', []) %}Штраф {{ p.points|int }}: {{ p.label }}
+{% endfor %}">{{ r.score }}</span>{% endif %}</td>
+      <td class="wrap">{% for b in r.badges or [] %}<span class="pill-badge b-{{ b }}" title="{{ (r.badge_why or {}).get(b, '') }}">{{ BADGES[b] }}</span>{% endfor %}</td>
+      <td class="r">{% if r.ah_dr is not none %}<b>{{ r.ah_dr|num }}</b>{% else %}<span class="muted" title="DR з CSV (ще без Ahrefs)">{{ r.max_dr|num }}*</span>{% endif %}</td>
+      <td class="r">{% if r.ah_fetched_at %}<b>{{ r.ah_refdomains_dofollow|num }}</b> <span class="muted">({{ r.ah_refdomains|num }})</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="r">{% if r.ah_fetched_at %}{{ r.ah_traffic|num }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>{% if r.avail_status %}<span class="badge {{ AVAIL_STATUS[r.avail_status][1] }}">{{ AVAIL_STATUS[r.avail_status][0] }}</span>
+        {% if r.avail_status == 'SOON_FREE' and r.avail_expires_at %}<span class="reason">до {{ r.avail_expires_at|dt('%Y-%m-%d') }}</span>{% endif %}{% endif %}</td>
+      <td>{% if r.user_status %}<span class="badge us-{{ r.user_status }}">{{ USER_STATUS[r.user_status] }}</span>{% endif %}
+        {% if r.notes %}<span class="note-mark" title="{{ r.notes }}">✎</span>{% endif %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="9" class="empty">
+      {% if f.tab == 'free' and not counts.free %}Вільних доменів поки немає — запустіть <a href="/runs">прогін</a>.
+      {% elif f.tab == 'mine' %}Ви ще не позначили жодного домену. Виберіть рядки галочками й застосуйте статус.
+      {% else %}Нічого не знайдено з цими фільтрами. <a href="/results?tab={{ f.tab }}">Скинути</a>{% endif %}
+    </td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+</form>
+<p class="muted"><small>* — DR з CSV-вигрузки (Ahrefs-метрик ще немає). Донори: dofollow (усього).</small></p>
+
+{% if pages > 1 %}
+<nav class="pager">
+  {% if page > 1 %}<a href="?{{ dict(f, page=page-1)|urlencode }}">← Назад</a>{% endif %}
+  <span>Сторінка {{ page }} з {{ pages }}</span>
+  {% if page < pages %}<a href="?{{ dict(f, page=page+1)|urlencode }}">Далі →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

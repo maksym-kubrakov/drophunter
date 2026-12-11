@@ -1,8 +1,9 @@
-<div id="run-live" {% if is_active %}hx-get="/runs/{{ r.id }}/live" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<div id="run-live" {% if is_active and r.status != 'confirm' %}hx-get="/runs/{{ r.id }}/live" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
 {% set st = s.get('stages', {}) %}
 {% set d = st.get('dns', {}) %}{% set c = st.get('candidates', {}) %}{% set p = st.get('prefilter', {}) %}
 {% set only_pf = (r.params or {}).get('only_prefilter') %}{% set only_av = (r.params or {}).get('only_avail') %}
-{% set a = st.get('avail', {}) %}
+{% set a = st.get('avail', {}) %}{% set ah = st.get('ahrefs', {}) %}
+{% set early_skip = (r.params or {}).get('phase') == 'ahrefs' and not d and not p %}
 
 <div class="run-head">
   <span class="badge big {{ RUN_STATUS[r.status][1] }}">{{ RUN_STATUS[r.status][0] }}</span>
@@ -17,34 +18,72 @@
 </div>
 {% if r.error %}<p class="msg err">{{ r.error }}</p>{% endif %}
 
+{% if r.status == 'confirm' and ah.get('plan') %}{% set pl = ah.plan %}
+<div class="next-step confirm">
+  <div><div class="eyebrow">Потрібне ваше рішення · Ahrefs</div>
+    <h3>Перевірити {{ pl.fit|num }} {% if pl.fit < pl.due %}з {{ pl.due|num }} {% endif %}доменів в Ahrefs — ≈ {{ pl.forecast|num }} units</h3>
+    <p>Безкоштовні етапи завершено. Для вільних доменів, що пройшли фільтри, візьмемо DR, донорів, трафік —
+      це основа скору й плашок. Ціна: {{ pl.row_cost }} units за домен, мінімум {{ pl.min_cost }} за запит (до 100 доменів),
+      фактичну витрату пише Ahrefs — її видно в журналі.<br>
+      Бюджет прогону: <b>{{ pl.budget_run|num }}</b> · за місяць витрачено <b>{{ pl.month_used|num }}</b> з {{ pl.budget_month|num }}
+      {% if pl.fit < pl.due %}<br><span class="warn-text">Решта {{ (pl.due - pl.fit)|num }} не вміщається в бюджет
+        (≈ {{ pl.forecast_all|num }} units на всіх) — підуть першими наступного разу або збільште бюджет у
+        <a href="/settings#ahrefs">Налаштуваннях</a>.</span>{% endif %}</p></div>
+  <div class="actions">
+    {% if pl.fit %}<form method="post" action="/runs/{{ r.id }}/ahrefs"><input type="hidden" name="decision" value="approve">
+      <button>Так, витратити ≈ {{ pl.forecast|num }} units</button></form>{% endif %}
+    <form method="post" action="/runs/{{ r.id }}/ahrefs"><input type="hidden" name="decision" value="skip">
+      <button class="ghost">Пропустити Ahrefs</button></form>
+  </div>
+</div>
+{% endif %}
+
 {% macro step(n, title, data, sub) %}
   {% set state = 'done' if data.get('status') == 'done' else ('active' if data and is_active else '') %}
   <div class="step {{ state }}"><span class="dot">{{ '✓' if state == 'done' else n }}</span>
     <div><b>{{ title }}</b><small>{{ sub }}</small></div></div>
 {% endmacro %}
 <div class="stepper">
-  {% if only_pf or only_av %}
+  {% if only_pf or only_av or early_skip %}
     <div class="step"><span class="dot">–</span><div><b>DNS</b><small>пропущено</small></div></div>
   {% else %}
     {{ step(1, 'DNS', d, (d.done|num ~ ' з ' ~ d.total|num) if d.get('total') is not none else {'controls': 'контрольні домени…', 'wildcards': 'wildcard-зони…'}.get(d.get('status'), 'очікує')) }}
   {% endif %}
-  {% if only_av %}
+  {% if only_av or early_skip %}
     <div class="step"><span class="dot">–</span><div><b>Кандидати</b><small>пропущено</small></div></div>
     <div class="step"><span class="dot">–</span><div><b>Префільтр</b><small>пропущено</small></div></div>
   {% else %}
   {{ step(2, 'Кандидати', c, (c.get('candidates')|num ~ ' на «вільний»') if c.get('status') == 'done' else 'очікує') }}
   {{ step(3, 'Префільтр', p, (p.get('states', {}).get('PASS', 0)|num ~ ' пройшли') if p.get('status') == 'done' else 'очікує') }}
   {% endif %}
-  {% if only_pf %}
+  {% if only_pf or (early_skip and not a) %}
     <div class="step"><span class="dot">–</span><div><b>Доступність</b><small>пропущено</small></div></div>
   {% else %}
   {% set av = a.get('states', {}) %}
   {{ step(4, 'Доступність', a, ((av.get('AVAILABLE', 0) + av.get('PREMIUM', 0))|num ~ ' вільних') if a.get('status') == 'done'
           else ((a.get('done', 0)|num ~ ' з ' ~ a.get('total', 0)|num) if a else 'очікує')) }}
   {% endif %}
+  {% if only_pf %}
+    <div class="step"><span class="dot">–</span><div><b>Ahrefs</b><small>пропущено</small></div></div>
+  {% else %}
+  {% set ahs = ah.get('status') %}
+  {{ step(5, 'Ahrefs', ah if ahs in ('done', 'running') else {}, {
+        'done': (ah.get('done', 0)|num ~ ' доменів · ' ~ ah.get('units', 0)|num ~ ' units'),
+        'running': (ah.get('done', 0)|num ~ ' з ' ~ ah.get('total', 0)|num),
+        'confirm': 'чекає вашого рішення', 'skipped': 'пропущено вами', 'nothing': 'нічого нового (кеш 30 днів)',
+        'no_key': 'ключ API не задано', 'budget': 'бюджет вичерпано', 'error': 'помилка'}.get(ahs, 'очікує')) }}
+  {% endif %}
 </div>
 
-{% if r.status == 'done' and a.get('states') %}
+
+{% if r.status == 'done' and ah.get('status') == 'done' %}
+  <div class="next-step">
+    <div><div class="eyebrow">Готово</div>
+      <h3>Метрики Ahrefs отримано для {{ ah.get('done', 0)|num }} доменів · витрачено {{ ah.get('units', 0)|num }} units</h3>
+      <p>Скор і плашки пораховано. Почніть з «Рекомендовано» — вільні, з хорошими донорами й без ознак спаму.</p></div>
+    <a class="button" href="/results">Результати →</a>
+  </div>
+{% elif r.status == 'done' and a.get('states') %}
   {% set av = a.states %}
   <div class="next-step">
     <div><div class="eyebrow">Готово</div>
@@ -64,6 +103,29 @@
 
 <div class="grid2">
 <section>
+  {% if ah and ah.get('status') not in ('confirm',) %}
+  <div class="panel">
+    <h3>Ahrefs</h3>
+    {% set ahs = ah.get('status') %}
+    {% if ahs == 'no_key' %}<p class="msg info">Ключ Ahrefs API не задано — скор пораховано лише з CSV і доступності.
+        {% if ah.get('due') %}{{ ah.due|num }} доменів чекають на метрики.{% endif %}
+        <a href="/settings#ahrefs">Додати ключ →</a></p>
+    {% elif ahs == 'nothing' %}<p class="muted"><small>Нових вільних доменів немає, для решти метрики свіжі (кеш {{ 30 }} днів) — units не витрачено.</small></p>
+    {% elif ahs == 'skipped' %}<p class="muted"><small>Ви пропустили Ahrefs у цьому прогоні — units не витрачено.</small></p>
+    {% elif ahs == 'budget' %}<p class="msg warn">Бюджет units вичерпано — збільште в <a href="/settings#ahrefs">Налаштуваннях</a>.</p>
+    {% elif ahs == 'error' %}<p class="msg err">{{ ah.error }}</p>{% endif %}
+    {% if ah.get('total') %}
+      <progress value="{{ ah.get('done', 0) + ah.get('missing', 0) }}" max="{{ ah.total }}"></progress>
+      <table class="kv" style="margin-top:.6rem">
+        <tr><th>Отримано метрик</th><td class="r">{{ ah.get('done', 0)|num }} з {{ ah.total|num }}</td></tr>
+        <tr><th>Витрачено units (факт)</th><td class="r"><b>{{ ah.get('units', 0)|num }}</b>{% if ah.get('plan') %} <span class="muted">/ прогноз {{ ah.plan.forecast|num }}</span>{% endif %}</td></tr>
+        <tr><th>Запитів</th><td class="r">{{ ah.get('requests', 0)|num }}{% if ah.get('cache_hits') %} · з кешу Ahrefs {{ ah.cache_hits }}{% endif %}</td></tr>
+        {% if ah.get('missing') %}<tr><th>Без даних у відповіді</th><td class="r">{{ ah.missing|num }}</td></tr>{% endif %}
+      </table>
+      {% for e in ah.get('errors', []) %}<p class="msg warn">{{ e }}</p>{% endfor %}
+    {% endif %}
+  </div>
+  {% endif %}
   {% if a %}
   <div class="panel">
     <h3>Доступність</h3>
@@ -85,7 +147,7 @@
   </div>
   {% endif %}
 
-  {% if not only_pf and not only_av %}
+  {% if not only_pf and not only_av and not early_skip %}
   <div class="panel">
     <h3>DNS</h3>
     {% if d.get('total') is not none %}

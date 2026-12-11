@@ -12,7 +12,7 @@ from drophunter.web.templating import templates
 
 router = APIRouter(prefix="/runs", dependencies=[Depends(require_login)])
 
-ACTIVE = ("queued", "running", "stopping")
+ACTIVE = ("queued", "running", "stopping", "confirm")
 
 
 def active_run(db: Session) -> Run | None:
@@ -61,9 +61,12 @@ def _start(db: Session, params: dict) -> Run:
 
 @router.post("")
 def run_start(force_dns: str = Form(""), only_prefilter: str = Form(""), force_avail: str = Form(""),
-              only_avail: str = Form(""), db: Session = Depends(get_db)):
-    run = _start(db, {"force_dns": force_dns == "on", "only_prefilter": only_prefilter == "on",
-                      "force_avail": force_avail == "on", "only_avail": only_avail == "on"})
+              only_avail: str = Form(""), only_ahrefs: str = Form(""), db: Session = Depends(get_db)):
+    params = {"force_dns": force_dns == "on", "only_prefilter": only_prefilter == "on",
+              "force_avail": force_avail == "on", "only_avail": only_avail == "on"}
+    if only_ahrefs == "on":
+        params["phase"] = "ahrefs"
+    run = _start(db, params)
     return RedirectResponse(f"/runs/{run.id}", status_code=303)
 
 
@@ -99,6 +102,20 @@ def run_stop(run_id: int, db: Session = Depends(get_db)):
     if run and run.status in ("queued", "running"):
         run.status = "stopping"
         db.commit()
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@router.post("/{run_id}/ahrefs")
+def run_ahrefs_decision(run_id: int, decision: str = Form(...), db: Session = Depends(get_db)):
+    """Підтвердження витрат Ahrefs: approve — тягнути метрики, skip — завершити без Ahrefs."""
+    run = db.get(Run, run_id)
+    if run is None:
+        raise HTTPException(404)
+    if run.status == "confirm" and decision in ("approve", "skip"):
+        run.params = {**(run.params or {}), "ahrefs": decision, "phase": "ahrefs"}
+        run.status = "queued"
+        db.commit()
+        tasks.run_pipeline.defer(run_id=run.id)
     return RedirectResponse(f"/runs/{run_id}", status_code=303)
 
 

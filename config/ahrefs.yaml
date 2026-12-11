@@ -1,0 +1,25 @@
+# Ahrefs API v3 — Batch Analysis (M4). Документація: https://docs.ahrefs.com/en/api/reference/batch-analysis/post-batch-analysis
+#
+# Вартість запиту = max(50, вартість_рядка × доменів). Вартість рядка = сума цін полів нижче.
+# Фактичну витрату Ahrefs повертає в заголовку x-api-units-cost-total-actual — її й пишемо в журнал.
+# Щоб платити менше — приберіть поля, які не потрібні (скор просто не врахує відповідну складову).
+
+endpoint: https://api.ahrefs.com/v3/batch-analysis/batch-analysis
+limits_endpoint: https://api.ahrefs.com/v3/subscription-info/limits-and-usage
+batch_size: 100          # максимум доменів в одному запиті
+min_cost: 50             # мінімальна вартість запиту, units
+mode: subdomains         # домен разом із піддоменами
+protocol: both
+
+# поле: ціна за домен (units)
+fields:
+  url: 1                     # щоб надійно зіставити відповідь із доменом
+  domain_rating: 1           # DR
+  refdomains: 5              # усі домени-донори
+  refdomains_dofollow: 5     # dofollow-донори — головна цінність дропа
+  backlinks: 1
+  linked_domains: 1          # скільки доменів лінкує сам сайт (багато → схоже на лінкофарм/PBN)
+  org_keywords: 1
+  org_traffic: 10            # органічний трафік (у дропів зазвичай 0, але якщо є — це плюс)
+
+# Ліміт запитів (60/хв) і паузи після 429 — у config/availability.yaml → services.ahrefs

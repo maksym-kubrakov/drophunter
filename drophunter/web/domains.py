@@ -1,6 +1,6 @@
 """Перегляд «всесвіту» доменів (у M4 тут з'явиться повноцінний екран «Результати»)."""
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -143,7 +143,20 @@ def domain_detail(request: Request, domain_id: int, db: Session = Depends(get_db
     zone = db.execute(text("SELECT wildcard, detail, checked_at FROM zone_state WHERE suffix = :s"),
                       {"s": d["suffix"]}).mappings().first()
     return templates.TemplateResponse(request, "domain_detail.html", {
-        "d": d, "links": links, "events": events, "zone": zone, "nav": "domains", **_avail_ctx(db, d)})
+        "d": d, "links": links, "events": events, "zone": zone, "nav": "domains", **_avail_ctx(db, d),
+        **_ahrefs_ctx(db, d), "saved": request.query_params.get("saved"),
+        "ahrefs_queued": request.query_params.get("ahrefs") == "queued"})
+
+
+def _ahrefs_ctx(db: Session, d) -> dict:
+    from drophunter.ahrefs import conf
+    from drophunter.settings_store import all_settings, get_setting
+    from drophunter.web.results import USER_STATUS
+    s = all_settings(db)
+    snaps = db.execute(text("SELECT count(*) FROM ahrefs_snapshots WHERE domain_id=:i"), {"i": d["id"]}).scalar()
+    last = get_setting(db, "ahrefs.last_manual") or {}
+    return {"ah_key": bool(conf.api_key(s)), "ah_one_cost": conf.batch_cost(1), "ah_snaps": snaps,
+            "ah_last": last if d["id"] in (last.get("ids") or []) else {}, "USER_STATUS": USER_STATUS}
 
 
 def _avail_ctx(db: Session, d, pending_since: str | None = None) -> dict:
@@ -163,6 +176,23 @@ def domain_avail(request: Request, domain_id: int, since: str = "", db: Session 
     if d is None:
         raise HTTPException(404)
     return templates.TemplateResponse(request, "partials/domain_avail.html", _avail_ctx(db, d, since or None))
+
+
+@router.post("/{domain_id}/status")
+def domain_status(domain_id: int, status: str = Form(""), note: str = Form(""), db: Session = Depends(get_db)):
+    from drophunter.web.results import USER_STATUS, set_user_status
+    set_user_status(db, [domain_id], status if status in USER_STATUS else None, note)
+    return RedirectResponse(f"/domains/{domain_id}?saved=1#mine", status_code=303)
+
+
+@router.post("/{domain_id}/ahrefs")
+def domain_ahrefs(domain_id: int, db: Session = Depends(get_db)):
+    """Оновити метрики одного домену з Ahrefs (мінімум 50 units — користувач підтверджує в діалозі)."""
+    from drophunter import tasks
+    from drophunter.settings_store import set_setting
+    set_setting(db, "ahrefs.last_manual", {"ids": [domain_id], "pending": True})
+    tasks.ahrefs_fetch.defer(domain_ids=[domain_id])
+    return RedirectResponse(f"/domains/{domain_id}?ahrefs=queued#ahrefs", status_code=303)
 
 
 @router.post("/{domain_id}/recheck", response_class=HTMLResponse)

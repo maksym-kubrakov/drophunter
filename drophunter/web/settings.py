@@ -2,7 +2,7 @@ import re
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from drophunter import tasks
@@ -29,6 +29,25 @@ NUM_FIELDS = {
     "prefilter.min_networks": ("…з різних мереж видань не менше", int, 1, 1000),
     "prefilter.template_min_sources": ("Шаблонне посилання: джерел однієї мережі від", int, 2, 1000),
     "prefilter.template_max_dr": ("…і DR не більше", float, 0, 100),
+    "ahrefs.budget_run": ("Бюджет на один прогін, units", int, 0, 10_000_000),
+    "ahrefs.budget_month": ("Бюджет на місяць, units", int, 0, 100_000_000),
+    "ahrefs.cache_days": ("Не тягнути повторно метрики, свіжіші за, днів", int, 1, 365),
+    "score.w_dr": ("Вага: DR", float, 0, 100),
+    "score.w_rd": ("Вага: dofollow-донори", float, 0, 100),
+    "score.w_dofollow": ("Вага: частка dofollow", float, 0, 100),
+    "score.w_sources": ("Вага: наші джерела (мережі)", float, 0, 100),
+    "score.w_traffic": ("Вага: органічний трафік", float, 0, 100),
+    "score.dr_full": ("Повний бал за DR від", float, 1, 100),
+    "score.rd_full": ("Повний бал за dofollow-донорів від", float, 1, 1_000_000),
+    "score.sources_full": ("Повний бал за мереж-джерел від", float, 1, 1000),
+    "score.traffic_full": ("Повний бал за трафік від", float, 1, 100_000_000),
+    "score.recommend_min": ("«🟢 Рекомендовано» від скору", int, 0, 100),
+    "score.linkfarm_linked": ("Лінкофарм: сам лінкує на доменів від", int, 1, 10_000_000),
+    "score.pen_linkfarm": ("…штраф", float, 0, 100),
+    "score.dr_inflated_dr": ("Накрутка DR: DR від", float, 0, 100),
+    "score.dr_inflated_rd": ("…при dofollow-донорах менше", int, 0, 100000),
+    "score.pen_dr_inflated": ("…штраф", float, 0, 100),
+    "score.pen_low_dofollow": ("Штраф: dofollow < 25% донорів", float, 0, 100),
 }
 
 
@@ -38,10 +57,21 @@ def _zones_list(text: str) -> list[str]:
 
 @router.get("", response_class=HTMLResponse)
 def settings_page(request: Request, db: Session = Depends(get_db), saved: int = 0):
+    from drophunter.ahrefs import conf
+    from drophunter.settings_store import get_setting
     s = all_settings(db)
+    month_used = db.execute(text("""SELECT coalesce(sum(units), 0), count(*) FROM api_usage
+                                    WHERE service='ahrefs' AND at >= date_trunc('month', now())""")).one()
+    usage = db.execute(text("""SELECT at, units, run_id, details FROM api_usage WHERE service='ahrefs'
+                               ORDER BY id DESC LIMIT 15""")).mappings().all()
+    ahrefs = {"key_source": conf.key_source(s), "key_tail": (conf.api_key(s) or "")[-4:],
+              "row_cost": conf.row_cost(), "fields": conf.load()["fields"], "min_cost": conf.load()["min_cost"],
+              "month_used": float(month_used[0]), "month_requests": month_used[1], "usage": usage,
+              "limits": get_setting(db, "ahrefs.limits") or {}}
     by_geo = "\n".join(f"{g}: {', '.join(z)}" for g, z in sorted((s["prefilter.zones_by_geo"] or {}).items()))
     return templates.TemplateResponse(request, "settings.html", {
-        "s": s, "fields": NUM_FIELDS, "defaults": DEFAULTS, "by_geo": by_geo, "saved": saved, "nav": "settings"})
+        "s": s, "fields": NUM_FIELDS, "defaults": DEFAULTS, "by_geo": by_geo, "saved": saved, "nav": "settings",
+        "ahrefs": ahrefs})
 
 
 @router.post("")
@@ -66,9 +96,35 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
             if re.fullmatch(r"[A-Z0-9_-]{1,16}", g):
                 by_geo[g] = _zones_list(z)
     set_setting(db, "prefilter.zones_by_geo", by_geo)
+    set_setting(db, "ahrefs.include_soon_free", form.get("ahrefs_include_soon_free") == "on")
+    new_key = str(form.get("ahrefs_api_key", "")).strip()
+    if form.get("ahrefs_clear_key") == "on":
+        set_setting(db, "ahrefs.api_key", "")
+    elif new_key:
+        set_setting(db, "ahrefs.api_key", new_key)
     if errors:
         raise HTTPException(400, "; ".join(errors))
     return RedirectResponse("/settings?saved=1", status_code=303)
+
+
+@router.post("/ahrefs/check")
+def ahrefs_check(db: Session = Depends(get_db)):
+    """Безкоштовна перевірка ключа й залишку units (subscription-info/limits-and-usage)."""
+    import asyncio
+    from datetime import datetime, timezone
+
+    from drophunter.ahrefs import conf, stage
+    key = conf.api_key(all_settings(db))
+    if not key:
+        res = {"error": "Ключ не задано"}
+    else:
+        try:
+            res = asyncio.run(stage.limits_and_usage(key))
+        except Exception as e:  # noqa: BLE001
+            res = {"error": f"{type(e).__name__}: {e}"[:300]}
+    res["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    set_setting(db, "ahrefs.limits", res)
+    return RedirectResponse("/settings?saved=3#ahrefs", status_code=303)
 
 
 @router.post("/renormalize")

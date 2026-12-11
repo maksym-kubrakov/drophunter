@@ -12,7 +12,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from drophunter import config, tasks
 from drophunter.auth import authenticate
 from drophunter.db import get_db
-from drophunter.web import dashboard, domains, runs, settings, sources, uploads, watchlist
+from drophunter.web import dashboard, domains, results, runs, settings, sources, uploads, watchlist
 from drophunter.web.deps import LoginRequired
 from drophunter.web.templating import templates
 
@@ -73,3 +73,4 @@ app.include_router(domains.router)
 app.include_router(runs.router)
 app.include_router(settings.router)
 app.include_router(watchlist.router)
+app.include_router(results.router)

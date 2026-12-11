@@ -76,3 +76,27 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   form.addEventListener("htmx:afterRequest", () => { progress.hidden = true; input.value = ""; });
 });
+
+// ---------- Результати: вибір рядків і масові дії ----------
+(function () {
+  const form = document.getElementById("bulk");
+  if (!form) return;
+  const bar = form.querySelector("[data-bulkbar]");
+  const all = form.querySelector("[data-check-all]");
+  const boxes = () => Array.from(form.querySelectorAll("input[name=ids]"));
+  const update = () => {
+    const n = boxes().filter((b) => b.checked).length;
+    bar.classList.toggle("on", n > 0);
+    bar.querySelector("[data-bulk-n]").textContent = n;
+    if (all) all.checked = n > 0 && n === boxes().length;
+  };
+  form.addEventListener("change", (e) => {
+    if (e.target === all) boxes().forEach((b) => (b.checked = all.checked));
+    update();
+  });
+  form.querySelector("[data-copy-selected]")?.addEventListener("click", () => {
+    const names = boxes().filter((b) => b.checked).map((b) => b.dataset.domainCb);
+    copyText(names.join("\n")).then(() => toast("Скопійовано доменів: " + names.length));
+  });
+  update();
+})();

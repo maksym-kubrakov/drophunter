@@ -108,8 +108,25 @@ class Domain(Base):
     avail_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     avail_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     avail_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # Ручне / майбутнє: статус користувача, нотатки, теги й рекомендації (запуски під бренд, персону ...)
+    # --- Ahrefs (M4): останні метрики, кеш 30 днів; повна історія — у ahrefs_snapshots ---
+    ah_dr: Mapped[float | None] = mapped_column(Numeric(5, 1))
+    ah_refdomains: Mapped[int | None] = mapped_column(Integer)
+    ah_refdomains_dofollow: Mapped[int | None] = mapped_column(Integer)
+    ah_backlinks: Mapped[int | None] = mapped_column(BigInteger)
+    ah_traffic: Mapped[int | None] = mapped_column(BigInteger)
+    ah_keywords: Mapped[int | None] = mapped_column(Integer)
+    ah_linked_domains: Mapped[int | None] = mapped_column(Integer)
+    ah_data: Mapped[dict | None] = mapped_column(JSONB)          # усі отримані поля як є
+    ah_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    # --- Скор і плашки (M4) ---
+    score: Mapped[int | None] = mapped_column(Integer, index=True)
+    score_parts: Mapped[dict | None] = mapped_column(JSONB)      # складові скору й штрафи — для тултіпа «чому»
+    badges: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    badge_why: Mapped[dict | None] = mapped_column(JSONB)        # плашка → пояснення
+    scored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Ручне: статус користувача (Куплено / В роботі / Відкласти / Відхилено), нотатка, теги, рекомендації
     user_status: Mapped[str | None] = mapped_column(String(32), index=True)
+    user_status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     notes: Mapped[str | None] = mapped_column(Text)
     tags: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     recommendations: Mapped[dict | None] = mapped_column(JSONB)
@@ -175,6 +192,16 @@ class ApiUsage(Base):
     units: Mapped[float | None] = mapped_column(Numeric(14, 2))
     run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
     details: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class AhrefsSnapshot(Base):
+    """Сира відповідь Ahrefs по домену (історія; останнє — у domains.ah_*)."""
+    __tablename__ = "ahrefs_snapshots"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    domain_id: Mapped[int] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = now_col()
+    data: Mapped[dict | None] = mapped_column(JSONB)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
 
 
 class Setting(Base):

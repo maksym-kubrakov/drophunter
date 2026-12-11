@@ -2,7 +2,7 @@
 {% block title %}Налаштування{% endblock %}
 {% block content %}
 <div class="page-head"><div><h2>Налаштування</h2>
-  <p>Пороги DNS і префільтра. Спам-патерни — в <a href="/settings/spam">спам-словнику</a>.</p></div></div>
+  <p>Пороги DNS і префільтра, Ahrefs і скор. Спам-патерни — в <a href="/settings/spam">спам-словнику</a>.</p></div></div>
 {% if saved == 1 %}<p class="msg ok">Збережено. Нові пороги префільтра застосуються в наступному прогоні
   (або <a href="/runs">запустіть «лише переграти префільтр»</a>).</p>{% endif %}
 {% if saved == 2 %}<p class="msg ok">Нормалізацію поставлено в чергу — статуси доменів оновляться за хвилину-дві.</p>{% endif %}
@@ -33,8 +33,65 @@
   <p class="muted"><small>Домени з інших зон не видаляються — вони потрапляють у «кошик» і їх видно у фільтрі доменів.</small></p>
 </section>
 </div>
+
+<div class="grid2">
+<section class="panel" id="ahrefs">
+  <h3>Ahrefs API</h3>
+  {% if saved == 3 %}<p class="msg ok">Перевірено.</p>{% endif %}
+  <table class="kv">
+    <tr><th>Ключ</th><td>{% if ahrefs.key_source %}<span class="badge done">задано</span> <span class="muted">…{{ ahrefs.key_tail }} ({{ ahrefs.key_source }})</span>
+      {% else %}<span class="badge err">не задано</span>{% endif %}</td></tr>
+    <tr><th>Витрачено цього місяця</th><td><b>{{ ahrefs.month_used|num }}</b> units · {{ ahrefs.month_requests|num }} запитів
+      <span class="muted">(бюджет {{ s['ahrefs.budget_month']|num }})</span></td></tr>
+    {% set L = ahrefs.limits %}
+    {% if L.get('error') %}<tr><th>Перевірка ключа</th><td class="err-text">{{ L.error }}</td></tr>
+    {% elif L %}
+      <tr><th>План Ahrefs</th><td>{{ L.get('subscription') or '—' }}</td></tr>
+      <tr><th>Units (ключ / workspace)</th><td>{{ L.get('units_usage_api_key')|num }} з {{ L.get('units_limit_api_key')|num if L.get('units_limit_api_key') is not none else 'без ліміту' }}
+        · {{ L.get('units_usage_workspace')|num }} з {{ L.get('units_limit_workspace')|num if L.get('units_limit_workspace') is not none else '—' }}</td></tr>
+      <tr><th>Скидання лічильника</th><td>{{ L.get('usage_reset_date') or '—' }} <span class="muted">(перевірено {{ (L.get('checked_at') or '')[:16]|replace('T', ' ') }} UTC)</span></td></tr>
+    {% endif %}
+  </table>
+  {% if ahrefs.key_source %}<button type="submit" form="ahrefs-check" class="small ghost">Перевірити ключ і залишок units (безкоштовно)</button>{% endif %}
+  {% if ahrefs.key_source != '.env' %}
+  <label>{{ 'Замінити ключ' if ahrefs.key_source else 'Ключ API' }}
+    <input type="password" name="ahrefs_api_key" autocomplete="off" placeholder="Вставте ключ з app.ahrefs.com → Account → API keys"></label>
+  {% if ahrefs.key_source %}<label><input type="checkbox" name="ahrefs_clear_key"> Видалити збережений ключ</label>{% endif %}
+  {% else %}<p class="muted"><small>Ключ задано в <code>.env</code> (AHREFS_API_KEY) — змінюється там.</small></p>{% endif %}
+  {% for key, f in fields.items() if key.startswith('ahrefs.') %}
+    <label>{{ f[0] }} <input type="number" step="any" name="{{ key }}" value="{{ s[key] }}">
+      <small class="muted">за замовчуванням {{ defaults[key] }}</small></label>
+  {% endfor %}
+  <label><input type="checkbox" name="ahrefs_include_soon_free" {% if s['ahrefs.include_soon_free'] %}checked{% endif %}>
+    Тягнути метрики й для «Скоро звільняться» (інакше — лише вільні)</label>
+  <p class="muted"><small>Ціна: <b>{{ ahrefs.row_cost }} units</b> за домен
+    ({% for k, v in ahrefs.fields.items() %}{{ k }} {{ v }}{{ ', ' if not loop.last }}{% endfor %}), мінімум {{ ahrefs.min_cost }} за запит (до 100 доменів).
+    Поля — у <code>config/ahrefs.yaml</code>. Перед кожним прогоном панель покаже прогноз і спитає підтвердження.</small></p>
+  {% if ahrefs.usage %}
+  <details><summary><small>Журнал витрат ({{ ahrefs.usage|length }} останніх)</small></summary>
+    <table class="compact"><thead><tr><th>Коли</th><th class="r">Units</th><th class="r">Доменів</th><th>Прогін</th><th>Примітка</th></tr></thead><tbody>
+    {% for u in ahrefs.usage %}<tr><td>{{ u.at|dt }}</td><td class="r">{{ u.units|num }}</td><td class="r">{{ (u.details or {}).get('rows')|num }}/{{ (u.details or {}).get('domains')|num }}</td>
+      <td>{% if u.run_id %}<a href="/runs/{{ u.run_id }}">№{{ u.run_id }}</a>{% else %}вручну{% endif %}</td>
+      <td class="wrap"><small>{{ (u.details or {}).get('error') or ('кеш Ahrefs' if (u.details or {}).get('cache') == 'hit' else '') }}</small></td></tr>{% endfor %}
+    </tbody></table></details>
+  {% endif %}
+</section>
+
+<section class="panel" id="score">
+  <h3>Скор і плашки</h3>
+  <p class="muted"><small>Скор 0–100 = сума складових (кожна до своєї ваги) мінус штрафи за ознаки спаму.
+    Сума ваг зараз: <b>{{ (s['score.w_dr'] + s['score.w_rd'] + s['score.w_dofollow'] + s['score.w_sources'] + s['score.w_traffic'])|round(1) }}</b>.
+    Після зміни натисніть «Перерахувати скор» на сторінці <a href="/results">Результати</a> (безкоштовно).</small></p>
+  {% for key, f in fields.items() if key.startswith('score.') %}
+    <label>{{ f[0] }} <input type="number" step="any" name="{{ key }}" value="{{ s[key] }}">
+      <small class="muted">за замовчуванням {{ defaults[key] }}</small></label>
+  {% endfor %}
+</section>
+</div>
 <button type="submit">Зберегти налаштування</button>
 </form>
+
+<form method="post" action="/settings/ahrefs/check" id="ahrefs-check"></form>
 
 <h3>Обслуговування</h3>
 <p class="muted"><small>Потрібно лише після ручної зміни файлу <code>config/normalize.yaml</code>.</small></p>

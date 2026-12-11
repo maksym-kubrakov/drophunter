@@ -42,6 +42,10 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
         "dns_never": q("SELECT count(*) FROM domains WHERE norm_status='OK' AND dns_state IS NULL").scalar(),
         "avail_free": q("SELECT count(*) FROM domains WHERE avail_status IN ('AVAILABLE','PREMIUM')").scalar(),
         "avail_soon": q("SELECT count(*) FROM domains WHERE avail_status='SOON_FREE'").scalar(),
+        "recommended": q("SELECT count(*) FROM domains WHERE 'recommended' = ANY(badges) "
+                         "AND user_status IS DISTINCT FROM 'rejected'").scalar(),
+        "free_no_ahrefs": q("SELECT count(*) FROM domains WHERE avail_status IN ('AVAILABLE','PREMIUM') "
+                            "AND prefilter_state='PASS' AND ah_fetched_at IS NULL").scalar(),
         "avail_never": q("SELECT count(*) FROM domains WHERE prefilter_state='PASS' AND avail_checked_at IS NULL").scalar(),
         "jobs": dict(q("SELECT status::text, count(*) FROM procrastinate_jobs "
                        "WHERE status IN ('todo','doing','failed') GROUP BY 1").all()),
@@ -53,6 +57,10 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
 def next_step(d: dict) -> dict:
     """Одна підказка «що робити далі» — за станом системи, у порядку робочого процесу."""
     n = lambda v: f"{v:,}".replace(",", " ")  # noqa: E731
+    if d["active_run"] and d["active_run"].status == "confirm":
+        return {"title": "Прогін чекає вашого рішення щодо Ahrefs",
+                "text": "Безкоштовні етапи завершено. Подивіться прогноз витрат units і підтвердіть або пропустіть.",
+                "href": f"/runs/{d['active_run'].id}", "label": "Вирішити"}
     if d["active_run"]:
         return {"title": f"Іде прогін №{d['active_run'].id}",
                 "text": "Можна закрити сторінку — прогін працює у фоні. Прогрес видно в лівій панелі.",
@@ -77,6 +85,10 @@ def next_step(d: dict) -> dict:
         return {"title": f"{n(d['avail_never'])} доменів чекають перевірки доступності",
                 "text": "Прогін спитає реєстр кожної зони, чи можна їх зареєструвати.",
                 "post": "/runs", "label": "Запустити прогін"}
+    if d["recommended"]:
+        return {"title": f"{n(d['recommended'])} доменів рекомендовано",
+                "text": "Вільні, з хорошими донорами й без ознак спаму. Перегляньте, позначте «Куплено» / «Відхилено».",
+                "href": "/results?badge=recommended", "label": "Рекомендовані"}
     if d["avail_free"]:
         return {"title": f"{n(d['avail_free'])} доменів вільні для реєстрації",
                 "text": "Реєстр підтвердив, що вони не зареєстровані. Перегляньте список і оцініть кращі "

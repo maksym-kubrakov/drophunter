@@ -24,6 +24,29 @@ DEFAULTS = {
     "prefilter.zones_geo_cc": True,
     # Додаткові зони для конкретних гео: {"PL": ["de"], "RO": ["md"]}
     "prefilter.zones_by_geo": {},
+    # --- Ahrefs (M4) ---
+    "ahrefs.api_key": "",              # або AHREFS_API_KEY у .env (має пріоритет)
+    "ahrefs.budget_run": 1000,         # units на один прогін (план невідомий → консервативно)
+    "ahrefs.budget_month": 10000,      # units на календарний місяць
+    "ahrefs.cache_days": 30,           # метрики свіжіші за N днів не тягнемо вдруге
+    "ahrefs.include_soon_free": False, # тягнути й «Скоро звільняться» (інакше лише вільні)
+    # --- Скор 0–100: ваги складових (сума = 100) і пороги ---
+    "score.w_dr": 30,             # DR (Ahrefs; без нього — DR з CSV)
+    "score.w_rd": 30,             # dofollow-донори
+    "score.w_dofollow": 10,       # частка dofollow серед донорів
+    "score.w_sources": 20,        # скільки наших джерел (мереж видань) на нього лінкує
+    "score.w_traffic": 10,        # органічний трафік
+    "score.dr_full": 50,          # DR, за який дається повний бал
+    "score.rd_full": 300,         # dofollow-донорів для повного балу (шкала логарифмічна)
+    "score.sources_full": 3,      # мереж-джерел для повного балу
+    "score.traffic_full": 1000,   # трафіку для повного балу (логарифмічна)
+    "score.recommend_min": 55,    # «Рекомендовано» від цього скору (і без ризиків)
+    "score.linkfarm_linked": 500, # лінкує ≥ N доменів → схоже на лінкофарм/PBN
+    "score.pen_linkfarm": 20,
+    "score.dr_inflated_dr": 30,   # DR ≥ N ...
+    "score.dr_inflated_rd": 15,   # ... при dofollow-донорах < N → можлива накрутка DR
+    "score.pen_dr_inflated": 15,
+    "score.pen_low_dofollow": 10, # dofollow < 25% донорів (від 30 донорів)
 }
 
 # Код гео → ccTLD, де вони відрізняються

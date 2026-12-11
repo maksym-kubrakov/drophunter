@@ -17,6 +17,61 @@
   · зона: <b>{{ ('.' ~ d.suffix) if d.suffix else '—' }}</b> · макс. DR з CSV: <b>{{ d.max_dr|num }}</b>
   · джерел: <b>{{ d.sources_count }}</b> · у всесвіті з {{ d.created_at|dt('%Y-%m-%d') }}</p>
 
+{% set sp = d.score_parts or {} %}
+<div class="grid2">
+<section class="panel" id="score">
+  <div class="panel-head"><h3>Оцінка</h3>
+    {% if d.badges %}<div>{% for b in d.badges %}<span class="pill-badge b-{{ b }}" title="{{ (d.badge_why or {}).get(b, '') }}">{{ BADGES[b] }}</span>{% endfor %}</div>{% endif %}
+  </div>
+  {% if d.score is not none %}
+    <div style="display:flex;gap:1.2rem;align-items:center;margin-bottom:.6rem">
+      <span class="score-big">{{ d.score }}</span><span class="muted">зі 100<br><small>перераховано {{ d.scored_at|ago }}</small></span></div>
+    <table class="kv score-table">
+      {% for p in sp.get('parts', []) %}<tr><th>{{ p.label }}</th><td>{{ p.value }}</td><td class="r"><b>{{ p.points|round(1) }}</b> <span class="muted">/ {{ p.max|int }}</span></td></tr>{% endfor %}
+      {% for p in sp.get('penalties', []) %}<tr><th class="err-text">Штраф</th><td class="wrap">{{ p.label }}</td><td class="r err-text"><b>{{ p.points|int }}</b></td></tr>{% endfor %}
+    </table>
+    {% for b in d.badges or [] %}<p style="margin:.4rem 0 0"><small><b>{{ BADGES[b] }}</b> — {{ (d.badge_why or {}).get(b, '') }}</small></p>{% endfor %}
+    <p class="muted" style="margin:.6rem 0 0"><small>Ваги складових — у <a href="/settings#score">Налаштуваннях</a>.</small></p>
+  {% else %}<p class="muted">Скор рахується для доменів, що дійшли до перевірки доступності.</p>{% endif %}
+</section>
+
+<section class="panel" id="ahrefs">
+  <div class="panel-head"><h3>Ahrefs</h3>
+    {% if ah_key and d.norm_status == 'OK' %}
+    <form method="post" action="/domains/{{ d.id }}/ahrefs" class="inline"
+          onsubmit="return confirm('Запит до Ahrefs для одного домену коштує мінімум {{ ah_one_cost }} units. Продовжити?')">
+      <button class="small ghost">↻ {{ 'Оновити' if d.ah_fetched_at else 'Отримати' }} з Ahrefs</button></form>{% endif %}
+  </div>
+  {% if ahrefs_queued or ah_last.get('pending') %}<p class="msg info">Запит поставлено в чергу — оновіть сторінку за кілька секунд.</p>
+  {% elif ah_last.get('error') %}<p class="msg err">{{ ah_last.error }}</p>{% endif %}
+  {% if d.ah_fetched_at %}
+    <table class="kv">
+      <tr><th>Domain Rating</th><td class="r"><b>{{ d.ah_dr|num }}</b> <span class="muted">(у CSV: {{ d.max_dr|num }})</span></td></tr>
+      <tr><th>Донори dofollow / усі</th><td class="r"><b>{{ d.ah_refdomains_dofollow|num }}</b> / {{ d.ah_refdomains|num }}</td></tr>
+      <tr><th>Беклінки</th><td class="r">{{ d.ah_backlinks|num }}</td></tr>
+      <tr><th>Органічний трафік / ключі</th><td class="r">{{ d.ah_traffic|num }} / {{ d.ah_keywords|num }}</td></tr>
+      <tr><th>Сам лінкує на доменів</th><td class="r">{{ d.ah_linked_domains|num }}</td></tr>
+      <tr><th>Отримано</th><td class="r">{{ d.ah_fetched_at|dt }}{% if ah_snaps > 1 %} · знімків {{ ah_snaps }}{% endif %}</td></tr>
+    </table>
+    <details style="margin-top:.6rem"><summary><small>Сира відповідь Ahrefs</small></summary><pre class="raw">{{ d.ah_data|tojson(indent=2) }}</pre></details>
+  {% elif not ah_key %}<p class="muted">Ключ Ahrefs API не задано — <a href="/settings#ahrefs">додати в Налаштуваннях</a>.</p>
+  {% else %}<p class="muted">Ще не перевірявся. Метрики підтягує прогін (для вільних, з вашим підтвердженням) або кнопка вище.</p>{% endif %}
+</section>
+</div>
+
+<section class="panel" id="mine">
+  <h3>Мій статус і нотатка</h3>
+  {% if saved %}<p class="msg ok">Збережено.</p>{% endif %}
+  <form method="post" action="/domains/{{ d.id }}/status" class="status-form">
+    <div class="seg">
+      <label><input type="radio" name="status" value="" {% if not d.user_status %}checked{% endif %}> Без статусу</label>
+      {% for k, l in USER_STATUS.items() %}<label><input type="radio" name="status" value="{{ k }}" {% if d.user_status == k %}checked{% endif %}> {{ l }}</label>{% endfor %}
+    </div>
+    <textarea name="note" rows="2" placeholder="Нотатка: ціна в реєстратора, для якого проєкту, чому відхилено…">{{ d.notes or '' }}</textarea>
+    <button class="small">Зберегти</button>
+  </form>
+</section>
+
 {% include "partials/domain_avail.html" %}
 <div class="grid2">
 <section class="panel">

@@ -1,8 +1,9 @@
 {% if run %}{% set s = run.stats or {} %}{% set d = s.get('stages', {}).get('dns', {}) %}
 <a href="/runs/{{ run.id }}">
-  <span class="badge busy">{{ RUN_STATUS[run.status][0] }}</span>
-  прогін №{{ run.id }} · {{ STAGE_LABELS.get(s.get('stage'), 'старт') }}
-  {% if s.get('stage') == 'dns' and d.get('total') %}
+  <span class="badge {{ 'accent' if run.status == 'confirm' else 'busy' }}">{{ RUN_STATUS[run.status][0] }}</span>
+  прогін №{{ run.id }} · {{ 'Ahrefs: потрібне ваше рішення' if run.status == 'confirm' else STAGE_LABELS.get(s.get('stage'), 'старт') }}
+  {% if run.status == 'confirm' %}
+  {% elif s.get('stage') == 'dns' and d.get('total') %}
     <progress value="{{ d.done }}" max="{{ d.total }}"></progress>
   {% else %}<progress></progress>{% endif %}
 </a>

@@ -1,4 +1,4 @@
-"""Прогін воронки: DNS → кандидати → префільтр → доступність (M3). (Етапи M4+ додаються сюди ж.)
+"""Прогін воронки: DNS → кандидати → префільтр → доступність (M3) → скор → Ahrefs (M4, з підтвердженням) → скор.
 
 Прогін можна зупинити й продовжити: уже перевірені в цьому прогоні домени
 (dns_checked_at ≥ started_at) не перевіряються вдруге.
@@ -12,7 +12,9 @@ from datetime import datetime, timezone
 import psycopg
 from psycopg.types.json import Jsonb
 
-from drophunter import config, zones
+from drophunter import config, scoring, zones
+from drophunter.ahrefs import conf as ahrefs_conf
+from drophunter.ahrefs import stage as ahrefs_stage
 from drophunter.db import SessionLocal, pg_connect
 from drophunter.pipeline import dnscheck
 from drophunter.pipeline.prefilter import run_prefilter
@@ -75,14 +77,23 @@ def run_pipeline(run_id: int) -> None:
         s = _settings()
         try:
             only_pf, only_av = ctx.params.get("only_prefilter"), ctx.params.get("only_avail")
-            if not only_pf and not only_av:
-                stage_dns(ctx, s)
-            if not only_av:
-                stage_candidates(ctx)
-                ctx.stage("prefilter", status="running")
-                ctx.stage("prefilter", status="done", **run_prefilter(conn, s))
+            if ctx.params.get("phase") != "ahrefs":   # після підтвердження Ahrefs — одразу до нього
+                if not only_pf and not only_av:
+                    stage_dns(ctx, s)
+                if not only_av:
+                    stage_candidates(ctx)
+                    ctx.stage("prefilter", status="running")
+                    ctx.stage("prefilter", status="done", **run_prefilter(conn, s))
+                if not only_pf:
+                    stage_availability(ctx)
             if not only_pf:
-                stage_availability(ctx)
+                scoring.rescore(conn, s)
+                if stage_ahrefs(ctx, s):
+                    ctx.stats["funnel"] = funnel(conn)
+                    ctx.stats["stage"] = "ahrefs"
+                    ctx.status("confirm")      # чекаємо рішення користувача: витрачати units чи ні
+                    return
+                ctx.stage("score", status="done", scored=scoring.rescore(conn, s))
             ctx.stats["funnel"] = funnel(conn)
             ctx.stats["stage"] = "done"
             ctx.status("done")
@@ -343,6 +354,44 @@ def stage_availability(ctx: RunCtx) -> None:
 
 # ---------- підсумок ----------
 
+def stage_ahrefs(ctx: RunCtx, s: dict) -> bool:
+    """Ahrefs Batch Analysis. Повертає True, якщо треба чекати підтвердження користувача."""
+    conn = ctx.conn
+    decision = ctx.params.get("ahrefs")          # None → спитати; "approve" / "skip"
+    if decision == "skip":
+        ctx.stage("ahrefs", status="skipped")
+        return False
+    key = ahrefs_conf.api_key(s)
+    rows = ahrefs_stage.due_rows(conn, s)
+    if not key:
+        ctx.stage("ahrefs", status="no_key", due=len(rows))
+        return False
+    if not rows:
+        ctx.stage("ahrefs", status="nothing", due=0)
+        return False
+    plan = ahrefs_stage.plan(conn, s, len(rows))
+    if decision != "approve":
+        ctx.stage("ahrefs", status="confirm", plan=plan)
+        return True
+    rows = rows[:plan["fit"]]
+    if not rows:
+        ctx.stage("ahrefs", status="budget", plan=plan)
+        return False
+    ctx.stage("ahrefs", status="running", plan=plan, total=len(rows), done=0, units=0)
+
+    def on_flush(p: ahrefs_stage.Progress) -> None:
+        ctx.stats["stages"]["ahrefs"].update(p.as_dict())
+        ctx.save(force=True)
+        ctx.check_stop()
+
+    try:
+        p = ahrefs_stage.run(conn, rows, key, plan["budget"], ctx.id, on_flush)
+        ctx.stage("ahrefs", status="done", **p.as_dict())
+    except ahrefs_stage.AhrefsStop as e:
+        ctx.stage("ahrefs", status="error", error=str(e))
+    return False
+
+
 def funnel(conn: psycopg.Connection) -> list[dict]:
     q = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
     return [
@@ -367,4 +416,9 @@ def funnel(conn: psycopg.Connection) -> list[dict]:
         {"key": "available", "label": "Вільні для реєстрації",
          "n": q("SELECT count(*) FROM domains WHERE avail_status IN ('AVAILABLE','PREMIUM')"),
          "link": "/domains?avail=free"},
+        {"key": "ahrefs", "label": "З метриками Ahrefs",
+         "n": q("SELECT count(*) FROM domains WHERE avail_status IN ('AVAILABLE','PREMIUM') AND ah_fetched_at IS NOT NULL"),
+         "link": "/results"},
+        {"key": "recommended", "label": "Рекомендовано",
+         "n": q("SELECT count(*) FROM domains WHERE 'recommended' = ANY(badges)"), "link": "/results?badge=recommended"},
     ]
