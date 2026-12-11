@@ -60,6 +60,17 @@ zones:
     # поодинокі оплачені ще на рік — це просто домен без DNS, а не «скоро звільниться»)
     nxdomain_window_days: 60
     no_ns_registered: TAKEN
+    # RDAP NASK на «вільне» відповідає 404 і НЕ повідомляє про спори, опції й блокування.
+    # Урок: mi-home.pl — RDAP 404, а WHOIS: «No information available…» + «The domain name is under dispute».
+    # Тому 404 підтверджуємо WHOIS NASK, і «вільний» — лише якщо у відповіді немає жодної невідомої приписки.
+    confirm_free_whois: whois.dns.pl
+    whois_patterns:
+      reserved: ['^\s*the domain name is under dispute', '^\s*the domain name is (reserved|blocked)',
+                 '^\s*option\b', 'option (created|expiration)']
+      free: ['^\s*no information available about domain name']
+      taken: ['^\s*domain name:', '^\s*registrant', '^\s*registrar:']
+    whois_free_only: ['^\s*no information available about domain name', '^\s*whois database responses:',
+                      '^\s*whois displays data with a delay']
 
   tv:
     method: rdap

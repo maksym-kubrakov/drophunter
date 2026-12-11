@@ -11,7 +11,7 @@
 <section class="panel">
   <h3>Джерело</h3>
   {% if u.status == 'imported' %}
-    <p>Сайт-джерело: <b><a href="/domains?source_id={{ u.source_id }}">{{ u.source_domain }}</a></b> · гео: <b>{{ u.geo or '—' }}</b>
+    <p>Сайт-джерело: <b><a href="/domains?source_id={{ u.source_id }}">{{ u.source_domain }}</a></b> · гео: <b>{{ u.geo|geo }}</b>
       · дата експорту: <b>{{ u.export_at|dt }}</b> · імпортовано: {{ u.imported_at|dt }}</p>
   {% else %}
     <form method="post" action="/uploads/{{ u.id }}/meta" class="row">

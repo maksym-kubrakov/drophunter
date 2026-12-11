@@ -5,7 +5,12 @@
   <div><h2>Завантаження</h2>
     <p>Вигрузки Ahrefs «Linked domains». Після завантаження система покаже прев'ю (джерело, гео, скільки нових доменів) — потім імпорт.</p></div>
 </div>
-<form id="upload-form" hx-post="/uploads" hx-encoding="multipart/form-data" hx-target="#upload-result">
+<form id="upload-form" hx-post="/uploads" hx-encoding="multipart/form-data" hx-target="#upload-result" hx-include="[name=geo]">
+  <div class="geo-row" style="margin:0 0 .8rem">
+    <label>ГЕО цієї пачки <small class="muted">(вкажіть перед тим, як перетягувати файли)</small>
+      <input name="geo" list="geo-list" placeholder="напр. PL" maxlength="40"
+             autocomplete="off" style="text-transform:uppercase"></label>
+  </div>
   <label class="dropzone" id="dropzone">
     <input type="file" name="files" id="files" multiple accept=".csv,.tsv,.txt">
     <span class="dz-ico">⇪</span>
@@ -13,6 +18,10 @@
     <small>Можна багато файлів за раз. Ahrefs → Site Explorer → Outgoing links → <i>Linked domains</i> → Export.
       Назви файлів не змінюйте — з них береться сайт-джерело й дата.</small>
   </label>
+  <p class="muted"><small>Як визначається ГЕО сайту: якщо в нього національна зона (сайт.de, сайт.it) — ГЕО береться
+    з зони, навіть коли пачка інша. Для загальних зон (.com, .net…) — ГЕО пачки; якщо той самий сайт приходив
+    у пачках різних країн, ГЕО стане «IT · PL ⚠» — сумнівне. Змінити можна в таблиці нижче або на сторінці «Джерела».</small></p>
+  <datalist id="geo-list">{% for g in GEO_LIST %}<option value="{{ g }}">{% endfor %}</datalist>
   <progress id="upload-progress" value="0" max="100" hidden></progress>
 </form>
 <div id="upload-result"></div>

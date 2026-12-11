@@ -26,11 +26,13 @@ def due_sql(include_soon: bool) -> str:
                AND (ah_fetched_at IS NULL OR ah_fetched_at < now() - make_interval(days => %(cache_days)s))"""
 
 
-def due_rows(conn: psycopg.Connection, s: dict) -> list[tuple[int, str]]:
+def due_rows(conn: psycopg.Connection, s: dict, scope: tuple[str, dict] | None = None) -> list[tuple[int, str]]:
+    """scope — додаткова умова на домени (alias d) з параметрами: «лише мої сайти», джерело, ГЕО…"""
+    sc, args = scope or ("TRUE", {})
     return conn.execute(
-        f"SELECT id, name FROM domains WHERE {due_sql(bool(s['ahrefs.include_soon_free']))} "
-        "ORDER BY max_dr DESC NULLS LAST, sources_count DESC, id",
-        {"cache_days": int(s["ahrefs.cache_days"])}).fetchall()
+        f"SELECT d.id, d.name FROM domains d WHERE {due_sql(bool(s['ahrefs.include_soon_free']))} AND {sc} "
+        "ORDER BY d.max_dr DESC NULLS LAST, d.sources_count DESC, d.id",
+        {"cache_days": int(s["ahrefs.cache_days"]), **args}).fetchall()
 
 
 def month_used(conn: psycopg.Connection) -> float:
@@ -38,9 +40,9 @@ def month_used(conn: psycopg.Connection) -> float:
                                  WHERE service=%s AND at >= date_trunc('month', now())""", (SERVICE,)).fetchone()[0])
 
 
-def plan(conn: psycopg.Connection, s: dict, n_due: int | None = None) -> dict:
+def plan(conn: psycopg.Connection, s: dict, n_due: int | None = None, scope: tuple[str, dict] | None = None) -> dict:
     """Прогноз для екрана підтвердження: скільки доменів, скільки units, що дозволяють бюджети."""
-    n = len(due_rows(conn, s)) if n_due is None else n_due
+    n = len(due_rows(conn, s, scope)) if n_due is None else n_due
     used = month_used(conn)
     budget_run = float(s["ahrefs.budget_run"])
     left_month = max(0.0, float(s["ahrefs.budget_month"]) - used)

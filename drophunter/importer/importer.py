@@ -131,12 +131,12 @@ def import_upload(upload_id: int) -> dict:
     """Імпорт у всесвіт. Повертає лічильники."""
     with pg_connect() as conn:
         up = conn.execute(
-            "SELECT stored_path, source_domain, geo, export_at, created_at FROM uploads WHERE id=%s",
+            "SELECT stored_path, source_domain, geo, export_at, created_at, user_id FROM uploads WHERE id=%s",
             (upload_id,),
         ).fetchone()
         if up is None:
             raise ValueError(f"upload {upload_id} не знайдено")
-        path, source_domain, geo, export_at, created_at = up
+        path, source_domain, geo, export_at, created_at, user_id = up
         if not source_domain:
             conn.execute("UPDATE uploads SET status='failed', error=%s WHERE id=%s",
                          ("не вказано сайт-джерело", upload_id))
@@ -147,13 +147,19 @@ def import_upload(upload_id: int) -> dict:
         except Exception as e:  # noqa: BLE001
             conn.execute("UPDATE uploads SET status='failed', error=%s WHERE id=%s", (str(e), upload_id))
             raise
+        from drophunter import geo as geo_rules
         with conn.transaction():
+            old = conn.execute("SELECT geo FROM sources WHERE domain=%s", (source_domain,)).fetchone()
+            source_geo = geo_rules.for_source(source_domain, geo, old[0] if old else None)
             source_id = conn.execute(
                 """INSERT INTO sources (domain, geo) VALUES (%s, %s)
-                   ON CONFLICT (domain) DO UPDATE SET geo = COALESCE(sources.geo, EXCLUDED.geo)
+                   ON CONFLICT (domain) DO UPDATE SET geo = EXCLUDED.geo
                    RETURNING id""",
-                (source_domain, geo),
+                (source_domain, source_geo),
             ).fetchone()[0]
+            if user_id:   # сайт-джерело стає «своїм» для того, хто завантажив вигрузку
+                conn.execute("""INSERT INTO user_sources (user_id, source_id) VALUES (%s, %s)
+                                ON CONFLICT DO NOTHING""", (user_id, source_id))
             conn.execute("""
                 CREATE TEMP TABLE tmp_import (
                     name text, unicode_name text, suffix text, tld text, norm_status text, norm_reason text,
@@ -212,6 +218,12 @@ def import_upload(upload_id: int) -> dict:
                 "WHERE id=%s",
                 (source_id, datetime.now(timezone.utc), Jsonb(stats), upload_id),
             )
+        from drophunter import skiplist
+        from drophunter.pipeline.run import _settings
+        try:
+            stats["skipped_total"] = skiplist.apply(conn, _settings())["total"]
+        except Exception:  # noqa: BLE001 — пропуск великих сайтів не має ламати імпорт
+            log.exception("skiplist.apply after import failed")
     log.info("imported upload=%s new_domains=%s links=%s", upload_id, new_domains, links_upserted)
     return {"new_domains": new_domains, "links": links_upserted}
 

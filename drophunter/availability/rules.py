@@ -33,6 +33,9 @@ class ZoneRule:
     no_ns_registered: str | None = None
     premium_max_len: int | None = None
     whois_patterns: dict = field(default_factory=dict)
+    # «Вільний» за WHOIS — лише якщо КОЖЕН непорожній рядок відповіді відомий (вільний шаблон / службовий футер).
+    # Будь-яка додаткова приписка (напр. NASK: «The domain name is under dispute») → не вільний.
+    whois_free_only: list = field(default_factory=list)
 
 
 def zone_rule(suffix: str | None) -> ZoneRule:
@@ -79,6 +82,19 @@ def match_any(text: str, patterns) -> str | None:
         if rx.search(text):
             return rx.pattern
     return None
+
+
+def matched_line(text: str, patterns) -> str | None:
+    """Рядок відповіді, де спрацював патерн (щоб показати користувачу дослівно)."""
+    for line in text.splitlines():
+        if match_any(line, patterns):
+            return line.strip()[:200]
+    return None
+
+
+def unknown_lines(text: str, allowed) -> list[str]:
+    """Непорожні рядки, що не підпадають під жоден дозволений патерн."""
+    return [ln.strip()[:200] for ln in text.splitlines() if ln.strip() and not match_any(ln, allowed)]
 
 
 def generic_whois_patterns() -> dict:

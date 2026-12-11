@@ -41,7 +41,11 @@ DEFAULTS = {
     "remind.watchlist_days": 3,            # домен з watchlist звільняється протягом N днів
     "remind.later_days": 14,               # «Відкласти» — нагадати через N днів
     "remind.working_days": 7,              # «В роботі» довше N днів — купити чи відхилити?
-    "remind.ahrefs_budget_pct": 80,        # витрачено ≥ N% місячного бюджету Ahrefs
+    "remind.ahrefs_budget_pct": 80,
+    "remind.recheck_days": 14,             # кандидати без повторної перевірки довше N днів
+    "skip.tranco_top": 100_000,            # пропускати сайти з топ-N рейтингу Tranco (0 — вимкнено)
+    "skip.list": None,                     # None → skiplist.DEFAULT_LIST
+    "skip.tranco_error": "",        # витрачено ≥ N% місячного бюджету Ahrefs
     # --- Скор 0–100: ваги складових (сума = 100) і пороги ---
     "score.w_dr": 30,             # DR (Ahrefs; без нього — DR з CSV)
     "score.w_rd": 30,             # dofollow-донори

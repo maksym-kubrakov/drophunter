@@ -8,7 +8,7 @@
     <button type="button" class="ghost small" data-copy="{{ d.name }}">⧉ Копіювати</button>
     {% if d.norm_status != 'INVALID' %}
     <a class="button ghost small" href="https://web.archive.org/web/*/{{ d.name }}" target="_blank" rel="noopener noreferrer">Web Archive ↗</a>
-    <a class="button ghost small" href="https://app.ahrefs.com/site-explorer/overview/v2/subdomains/live?target={{ d.name }}" target="_blank" rel="noopener noreferrer">Ahrefs ↗</a>
+    <a class="button ghost small" href="https://app.ahrefs.com/v2-site-explorer/overview?mode=subdomains&target={{ d.name }}" target="_blank" rel="noopener noreferrer">Ahrefs ↗</a>
     {% endif %}
   </div>
 </div>
@@ -62,12 +62,15 @@
 <section class="panel" id="mine">
   <h3>Мій статус і нотатка</h3>
   {% if saved %}<p class="msg ok">Збережено.</p>{% endif %}
+  {% if team %}<p class="msg warn">👥 Колеги вже працюють з цим доменом:
+    {% for t in team %}<b>{{ t.who }}</b> — {{ 'купив' if t.status == 'bought' else 'в роботі' }} ({{ t.status_at|dt('%Y-%m-%d') }}){{ ', ' if not loop.last }}{% endfor %}.
+    Домовтеся, щоб не купити двічі.</p>{% endif %}
   <form method="post" action="/domains/{{ d.id }}/status" class="status-form">
     <div class="seg">
-      <label><input type="radio" name="status" value="" {% if not d.user_status %}checked{% endif %}> Без статусу</label>
-      {% for k, l in USER_STATUS.items() %}<label><input type="radio" name="status" value="{{ k }}" {% if d.user_status == k %}checked{% endif %}> {{ l }}</label>{% endfor %}
+      <label><input type="radio" name="status" value="" {% if not mine.status %}checked{% endif %}> Без статусу</label>
+      {% for k, l in USER_STATUS.items() %}<label><input type="radio" name="status" value="{{ k }}" {% if mine.status == k %}checked{% endif %}> {{ l }}</label>{% endfor %}
     </div>
-    <textarea name="note" rows="2" placeholder="Нотатка: ціна в реєстратора, для якого проєкту, чому відхилено…">{{ d.notes or '' }}</textarea>
+    <textarea name="note" rows="2" placeholder="Нотатка: ціна в реєстратора, для якого проєкту, чому відхилено…">{{ mine.note or '' }}</textarea>
     <button class="small">Зберегти</button>
   </form>
 </section>
@@ -94,7 +97,7 @@
 {% if events %}
 <h3>Історія змін</h3>
 <div class="table-wrap"><table class="compact"><thead><tr><th>Коли</th><th>Що</th><th>Було</th><th>Стало</th><th>Прогін</th></tr></thead><tbody>
-{% for e in events %}<tr><td>{{ e.at|dt }}</td><td>{{ {'dns': 'DNS', 'availability': 'Доступність', 'nask_deleted': 'Список NASK: до видалення'}.get(e.kind, e.kind) }}</td><td>{{ e.from_state or '—' }}</td><td>{{ e.to_state or '—' }}</td>
+{% for e in events %}<tr><td>{{ e.at|dt }}</td><td>{{ {'dns': 'DNS', 'availability': 'Доступність', 'nask_deleted': 'Список NASK: до видалення', 'user': 'Статус', 'score': 'Оцінка'}.get(e.kind, e.kind) }}{% if e.kind == 'user' and e.who %} · {{ e.who }}{% endif %}</td><td>{{ e.from_state or '—' }}</td><td>{{ e.to_state or '—' }}</td>
   <td>{% if e.run_id %}<a href="/runs/{{ e.run_id }}">№{{ e.run_id }}</a>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 {% endif %}
@@ -105,7 +108,7 @@
     <th class="r">Сторінок</th><th>Перше посилання (Ahrefs)</th><th>У вигрузках</th><th>Хости</th></tr></thead>
   <tbody>
   {% for l in links %}
-    <tr><td><a href="/domains?source_id={{ l.source_id }}">{{ l.source }}</a></td><td>{{ l.geo or '—' }}</td><td>{{ l.group_name or '—' }}</td>
+    <tr><td><a href="/domains?source_id={{ l.source_id }}">{{ l.source }}</a></td><td>{{ l.geo|geo }}</td><td>{{ l.group_name or '—' }}</td>
       <td class="r">{{ l.dr|num }}</td><td class="r">{{ l.links_from_target|num }}</td><td class="r">{{ l.dofollow|num }}</td>
       <td class="r">{{ l.linked_pages|num }}</td><td>{{ l.ahrefs_first_seen|dt('%Y-%m-%d') }}</td>
       <td>{{ l.first_seen_at|dt('%Y-%m-%d') }} — {{ l.last_seen_at|dt('%Y-%m-%d') }}</td>

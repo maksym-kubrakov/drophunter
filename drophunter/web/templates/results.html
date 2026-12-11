@@ -91,8 +91,9 @@
       <td class="cb"><input type="checkbox" name="ids" value="{{ r.id }}" data-domain-cb="{{ r.name }}" aria-label="Вибрати {{ r.name }}"></td>
       <td><div class="dom-cell"><a class="dom" href="/domains/{{ r.id }}" data-domain="{{ r.name }}">{{ r.unicode_name or r.name }}</a>
         <span class="ext"><a href="https://web.archive.org/web/*/{{ r.name }}" target="_blank" rel="noopener noreferrer" title="Web Archive">WA</a>
-          <a href="https://app.ahrefs.com/site-explorer/overview/v2/subdomains/live?target={{ r.name }}" target="_blank" rel="noopener noreferrer" title="Ahrefs">AH</a>
-          <button type="button" data-copy="{{ r.name }}" title="Скопіювати назву">⧉</button></span></div></td>
+          <a href="https://app.ahrefs.com/v2-site-explorer/overview?mode=subdomains&target={{ r.name }}" target="_blank" rel="noopener noreferrer" title="Ahrefs">AH</a>
+          <button type="button" data-copy="{{ r.name }}" title="Скопіювати назву">⧉</button></span></div>
+        {% if r.team_status %}<span class="team-mark" title="Колеги вже працюють з цим доменом">👥 {{ r.team_status }}</span>{% endif %}</td>
       <td class="r">{% if r.score is not none %}
         <span class="score s{{ (r.score // 20) }}" title="{% for p in sp.get('parts', []) %}{{ p.label }}: {{ p.value }} → {{ p.points|round(1) }} з {{ p.max|int }}
 {% endfor %}{% for p in sp.get('penalties', []) %}Штраф {{ p.points|int }}: {{ p.label }}

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from drophunter.db import get_db
 from drophunter.pipeline.prefilter import REASON_LABELS
+from drophunter.team import Me, params as team_params, src_vis, vis
 from drophunter.zones import DNS_STATES
 from drophunter.web.deps import require_login
 from drophunter.web.templating import templates
@@ -35,8 +36,9 @@ AVAIL_FILTERS = {
 def domains_page(request: Request, q: str = "", status: str = "OK", zone: str = "", min_dr: str = "",
                  min_sources: str = "", source_id: str = "", sort: str = "dr", page: int = 1,
                  dns: str = "", pf: str = "", reason: str = "", avail: str = "",
-                 db: Session = Depends(get_db)):
-    where, params = ["TRUE"], {}
+                 me: Me = Depends(require_login), db: Session = Depends(get_db)):
+    where, params = [vis(me)], team_params(me)
+    tp = team_params(me)
     if dns == "checked":
         where.append("d.dns_state IS NOT NULL AND d.dns_state <> 'ERROR'")
     elif dns == "dead":
@@ -58,7 +60,7 @@ def domains_page(request: Request, q: str = "", status: str = "OK", zone: str = 
     if reason and reason.isidentifier():
         where.append("EXISTS (SELECT 1 FROM unnest(d.prefilter_reasons) r WHERE r LIKE :reason)")
         params["reason"] = f"{reason}|%"
-    if status in ("OK", "INVALID", "EXCLUDED"):
+    if status in ("OK", "INVALID", "EXCLUDED", "SKIPPED"):
         where.append("d.norm_status = :status")
         params["status"] = status
     if q.strip():
@@ -86,10 +88,10 @@ def domains_page(request: Request, q: str = "", status: str = "OK", zone: str = 
         f"d.avail_expires_at FROM domains d WHERE {w} ORDER BY {SORTS.get(sort, SORTS['dr'])} "
         f"LIMIT {PAGE} OFFSET :off"), {**params, "off": (page - 1) * PAGE}).all()
     zones = db.execute(text(
-        "SELECT suffix, count(*) FROM domains WHERE norm_status='OK' AND suffix IS NOT NULL "
-        "GROUP BY 1 ORDER BY 2 DESC LIMIT 60")).all()
-    srcs = db.execute(text("SELECT id, domain FROM sources ORDER BY domain")).all()
-    counts = db.execute(text("""SELECT
+        f"SELECT d.suffix, count(*) FROM domains d WHERE d.norm_status='OK' AND d.suffix IS NOT NULL AND {vis(me)} "
+        "GROUP BY 1 ORDER BY 2 DESC LIMIT 60"), tp).all()
+    srcs = db.execute(text(f"SELECT s.id, s.domain FROM sources s WHERE {src_vis(me)} ORDER BY s.domain"), tp).all()
+    counts = db.execute(text(f"""SELECT
         count(*) FILTER (WHERE prefilter_state = 'PASS') AS pass,
         count(*) FILTER (WHERE dns_candidate) AS cand,
         count(*) FILTER (WHERE prefilter_state = 'FAIL') AS fail,
@@ -98,7 +100,7 @@ def domains_page(request: Request, q: str = "", status: str = "OK", zone: str = 
         count(*) FILTER (WHERE avail_status IN ('AVAILABLE','PREMIUM')) AS free,
         count(*) FILTER (WHERE avail_status = 'SOON_FREE') AS soon,
         count(*) FILTER (WHERE avail_status = 'UNKNOWN') AS unknown
-        FROM domains""")).mappings().one()
+        FROM domains d WHERE {vis(me)}"""), tp).mappings().one()
     f = dict(q=q, status=status, zone=zone, min_dr=min_dr, min_sources=min_sources,
              source_id=source_id, sort=sort, dns=dns, pf=pf, reason=reason, avail=avail)
     return templates.TemplateResponse(request, "domains.html", {
@@ -127,23 +129,40 @@ def _preset(f: dict) -> str | None:
     return None
 
 
-@router.get("/{domain_id}", response_class=HTMLResponse)
-def domain_detail(request: Request, domain_id: int, db: Session = Depends(get_db)):
-    d = db.execute(text("SELECT * FROM domains WHERE id=:id"), {"id": domain_id}).mappings().first()
+def _get_visible(db: Session, me: Me, domain_id: int):
+    d = db.execute(text(f"SELECT d.* FROM domains d WHERE d.id=:id AND {vis(me)}"),
+                   {**team_params(me), "id": domain_id}).mappings().first()
     if d is None:
-        raise HTTPException(404)
-    links = db.execute(text("""
+        raise HTTPException(404, "Домен не знайдено серед ваших сайтів")
+    return d
+
+
+@router.get("/{domain_id}", response_class=HTMLResponse)
+def domain_detail(request: Request, domain_id: int, me: Me = Depends(require_login), db: Session = Depends(get_db)):
+    d = _get_visible(db, me, domain_id)
+    tp = {**team_params(me), "id": domain_id}
+    links = db.execute(text(f"""
         SELECT s.id AS source_id, s.domain AS source, s.geo, g.name AS group_name, l.dr, l.links_from_target,
                l.dofollow, l.linked_pages, l.traffic, l.dofollow_ref_domains, l.ahrefs_first_seen,
                l.first_seen_at, l.last_seen_at, l.hosts
         FROM links l JOIN sources s ON s.id = l.source_id LEFT JOIN source_groups g ON g.id = s.group_id
-        WHERE l.domain_id = :id ORDER BY l.dr DESC NULLS LAST, s.domain"""), {"id": domain_id}).mappings().all()
-    events = db.execute(text("""SELECT at, kind, from_state, to_state, run_id FROM domain_events
-                                WHERE domain_id = :id ORDER BY at DESC LIMIT 100"""), {"id": domain_id}).mappings().all()
+        WHERE l.domain_id = :id AND {src_vis(me)} ORDER BY l.dr DESC NULLS LAST, s.domain"""), tp).mappings().all()
+    events = db.execute(text("""SELECT e.at, e.kind, e.from_state, e.to_state, e.run_id,
+                                       coalesce(u.display_name, u.username) AS who
+                                FROM domain_events e LEFT JOIN users u ON u.id = e.user_id
+                                WHERE e.domain_id = :id AND (e.kind <> 'user' OR e.user_id = :uid OR :team)
+                                ORDER BY e.at DESC LIMIT 100"""), {**tp, "team": me.team}).mappings().all()
+    mine = db.execute(text("SELECT status, status_at, note FROM user_domains WHERE user_id=:uid AND domain_id=:id"),
+                      tp).mappings().first() or {}
+    team = db.execute(text("""SELECT coalesce(u.display_name, u.username) AS who, ud.status, ud.status_at
+                              FROM user_domains ud JOIN users u ON u.id = ud.user_id
+                              WHERE ud.domain_id = :id AND ud.user_id <> :uid AND ud.status IN ('working','bought')
+                              ORDER BY ud.status_at"""), tp).mappings().all()
     zone = db.execute(text("SELECT wildcard, detail, checked_at FROM zone_state WHERE suffix = :s"),
                       {"s": d["suffix"]}).mappings().first()
     return templates.TemplateResponse(request, "domain_detail.html", {
         "d": d, "links": links, "events": events, "zone": zone, "nav": "domains", **_avail_ctx(db, d),
+        "mine": mine, "team": team,
         **_ahrefs_ctx(db, d), "saved": request.query_params.get("saved"),
         "ahrefs_queued": request.query_params.get("ahrefs") == "queued"})
 
@@ -171,39 +190,40 @@ def _avail_ctx(db: Session, d, pending_since: str | None = None) -> dict:
 
 
 @router.get("/{domain_id}/avail", response_class=HTMLResponse)
-def domain_avail(request: Request, domain_id: int, since: str = "", db: Session = Depends(get_db)):
-    d = db.execute(text("SELECT * FROM domains WHERE id=:id"), {"id": domain_id}).mappings().first()
-    if d is None:
-        raise HTTPException(404)
+def domain_avail(request: Request, domain_id: int, since: str = "", me: Me = Depends(require_login),
+                 db: Session = Depends(get_db)):
+    d = _get_visible(db, me, domain_id)
     return templates.TemplateResponse(request, "partials/domain_avail.html", _avail_ctx(db, d, since or None))
 
 
 @router.post("/{domain_id}/status")
-def domain_status(domain_id: int, status: str = Form(""), note: str = Form(""), db: Session = Depends(get_db)):
+def domain_status(domain_id: int, status: str = Form(""), note: str = Form(""), me: Me = Depends(require_login),
+                  db: Session = Depends(get_db)):
     from drophunter.web.results import USER_STATUS, set_user_status
-    set_user_status(db, [domain_id], status if status in USER_STATUS else None, note)
+    _get_visible(db, me, domain_id)
+    set_user_status(db, me, [domain_id], status if status in USER_STATUS else None, note)
     return RedirectResponse(f"/domains/{domain_id}?saved=1#mine", status_code=303)
 
 
 @router.post("/{domain_id}/ahrefs")
-def domain_ahrefs(domain_id: int, db: Session = Depends(get_db)):
+def domain_ahrefs(domain_id: int, me: Me = Depends(require_login), db: Session = Depends(get_db)):
     """Оновити метрики одного домену з Ahrefs (мінімум 50 units — користувач підтверджує в діалозі)."""
     from drophunter import tasks
     from drophunter.settings_store import set_setting
+    _get_visible(db, me, domain_id)
     set_setting(db, "ahrefs.last_manual", {"ids": [domain_id], "pending": True})
     tasks.ahrefs_fetch.defer(domain_ids=[domain_id])
     return RedirectResponse(f"/domains/{domain_id}?ahrefs=queued#ahrefs", status_code=303)
 
 
 @router.post("/{domain_id}/recheck", response_class=HTMLResponse)
-def domain_recheck(request: Request, domain_id: int, db: Session = Depends(get_db)):
+def domain_recheck(request: Request, domain_id: int, me: Me = Depends(require_login),
+                   db: Session = Depends(get_db)):
     """«Перевірити ще раз зараз»: задача у фоні, блок оновлюється сам, коли прийде відповідь."""
     from datetime import datetime, timezone
 
     from drophunter import tasks
-    d = db.execute(text("SELECT * FROM domains WHERE id=:id"), {"id": domain_id}).mappings().first()
-    if d is None:
-        raise HTTPException(404)
+    d = _get_visible(db, me, domain_id)
     since = datetime.now(timezone.utc).isoformat()
     tasks.check_domains.defer(domain_ids=[domain_id])
     return templates.TemplateResponse(request, "partials/domain_avail.html", _avail_ctx(db, d, since))

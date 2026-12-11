@@ -101,7 +101,7 @@ def compute(d: dict, s: dict) -> tuple[int, dict, list[str], dict]:
     return score, {"parts": parts, "penalties": penalties, "ahrefs": has_ah}, badges, why
 
 
-SCOPE = ("d.norm_status = 'OK' AND (d.avail_status IS NOT NULL OR d.user_status IS NOT NULL "
+SCOPE = ("d.norm_status = 'OK' AND (d.avail_status IS NOT NULL OR EXISTS (SELECT 1 FROM user_domains ud WHERE ud.domain_id = d.id) "
          "OR d.ah_fetched_at IS NOT NULL)")
 
 

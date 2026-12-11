@@ -101,9 +101,41 @@ def test_com_expired_is_soon_free():
 
 # ---------- .pl (NASK) ----------
 
+def pl_free_whois(fx, name):
+    return fx("whois_pl_free.txt").replace("zzqx-drophunter-test-8842.pl", name)
+
+
 def test_pl_free(fx):
-    r = run(FakeNet({NASK + f"{FREE}.pl": (404, fx("pl_free.json"), {})}), f"{FREE}.pl", "pl")
-    assert r.status == AVAILABLE and r.source == "nask_rdap"
+    name = f"{FREE}.pl"
+    net = FakeNet({NASK + name: (404, fx("pl_free.json"), {})}, {("whois.dns.pl", name): fx("whois_pl_free.txt")})
+    r = run(net, name, "pl")
+    assert r.status == AVAILABLE and r.source == "nask_rdap+whois:whois.dns.pl"
+
+
+def test_pl_under_dispute_is_not_free(fx):
+    """mi-home.pl: RDAP 404, WHOIS «No information available» + «The domain name is under dispute»."""
+    net = FakeNet({NASK + "mi-home.pl": (404, fx("pl_free.json"), {})},
+                  {("whois.dns.pl", "mi-home.pl"): fx("whois_pl_dispute.txt")})
+    r = run(net, "mi-home.pl", "pl")
+    assert r.status == RESERVED and "under dispute" in r.detail
+
+
+def test_pl_free_with_unknown_note_is_unknown(fx):
+    text = pl_free_whois(fx, "x-shop.pl").replace("WHOIS database responses", "Some new registry note\n\nWHOIS database responses")
+    net = FakeNet({NASK + "x-shop.pl": (404, fx("pl_free.json"), {})}, {("whois.dns.pl", "x-shop.pl"): text})
+    r = run(net, "x-shop.pl", "pl")
+    assert r.status == UNKNOWN and "Some new registry note" in r.detail
+
+
+def test_pl_name_with_option_word_is_still_free(fx):
+    net = FakeNet({NASK + "options.pl": (404, fx("pl_free.json"), {})},
+                  {("whois.dns.pl", "options.pl"): pl_free_whois(fx, "options.pl")})
+    assert run(net, "options.pl", "pl").status == AVAILABLE
+
+
+def test_pl_whois_down_is_unknown(fx):
+    net = FakeNet({NASK + "y-shop.pl": (404, fx("pl_free.json"), {})})
+    assert run(net, "y-shop.pl", "pl").status == UNKNOWN
 
 
 def test_pl_registered_but_not_in_dns_is_soon_free(fx):

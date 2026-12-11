@@ -110,7 +110,8 @@ def evaluate(row: dict, patterns: list[Pattern], s: dict) -> tuple[str, list[str
 CANDIDATES_SQL = """
 SELECT d.id, d.name, d.unicode_name, d.suffix, d.max_dr,
        count(s.id) AS active_sources,
-       coalesce(array_agg(DISTINCT s.geo) FILTER (WHERE s.geo IS NOT NULL), '{}') AS geos,
+       coalesce((SELECT array_agg(DISTINCT g) FROM unnest(array_agg(s.geo)) sg, unnest(string_to_array(sg, ',')) g),
+                '{}') AS geos,
        count(DISTINCT coalesce('g' || s.group_id, 's' || s.id)) FILTER (WHERE s.id IS NOT NULL) AS networks,
        count(DISTINCT s.group_id) AS groups,
        count(s.id) FILTER (WHERE s.group_id IS NOT NULL) AS grouped_sources

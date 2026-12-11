@@ -11,10 +11,10 @@ from drophunter.importer.normalize import normalize
 from drophunter.models import SpamPattern
 from drophunter.pipeline.prefilter import Pattern, spam_hits
 from drophunter.settings_store import DEFAULTS, all_settings, set_setting
-from drophunter.web.deps import require_login
+from drophunter.web.deps import require_admin
 from drophunter.web.templating import templates
 
-router = APIRouter(prefix="/settings", dependencies=[Depends(require_login)])
+router = APIRouter(prefix="/settings", dependencies=[Depends(require_admin)])   # лише адміністратор
 
 # Поля форми: ключ → (підпис, тип, межі)
 NUM_FIELDS = {
@@ -54,6 +54,8 @@ NUM_FIELDS = {
     "remind.later_days": ("«Відкласти» — нагадати через, днів", int, 1, 365),
     "remind.working_days": ("«В роботі» довше, днів — нагадати", int, 1, 365),
     "remind.ahrefs_budget_pct": ("Нагадати, коли витрачено ≥ % місячного бюджету Ahrefs", int, 1, 100),
+    "remind.recheck_days": ("Кандидати без повторної перевірки довше, днів — нагадати", int, 1, 365),
+    "skip.tranco_top": ("Пропускати сайти з топу Tranco, перших N (0 — не використовувати)", int, 0, 1_000_000),
 }
 
 
@@ -75,10 +77,17 @@ def settings_page(request: Request, db: Session = Depends(get_db), saved: int = 
               "row_cost": conf.row_cost(), "fields": conf.load()["fields"], "min_cost": conf.load()["min_cost"],
               "month_used": float(month_used[0]), "month_requests": month_used[1], "usage": usage,
               "limits": get_setting(db, "ahrefs.limits") or {}}
+    from drophunter import skiplist
+    skip = {"list": "\n".join(s["skip.list"] if s["skip.list"] is not None else skiplist.DEFAULT_LIST),
+            "info": get_setting(db, "skip.tranco_info") or {}, "error": s["skip.tranco_error"],
+            "total": db.execute(text("SELECT count(*) FROM domains WHERE norm_status='SKIPPED'")).scalar(),
+            "popular": db.execute(text("SELECT count(*) FROM popular_domains")).scalar(),
+            "sample": db.execute(text("""SELECT name, norm_reason FROM domains WHERE norm_status='SKIPPED'
+                                         ORDER BY max_dr DESC NULLS LAST LIMIT 12""")).all()}
     by_geo = "\n".join(f"{g}: {', '.join(z)}" for g, z in sorted((s["prefilter.zones_by_geo"] or {}).items()))
     return templates.TemplateResponse(request, "settings.html", {
         "s": s, "fields": NUM_FIELDS, "defaults": DEFAULTS, "by_geo": by_geo, "saved": saved, "nav": "settings",
-        "ahrefs": ahrefs, "WEEKDAYS": schedule.WEEKDAYS, "next_run": schedule.next_run(s)})
+        "ahrefs": ahrefs, "WEEKDAYS": schedule.WEEKDAYS, "next_run": schedule.next_run(s), "skip": skip})
 
 
 @router.post("")
@@ -119,6 +128,14 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         errors.append(f"Часовий пояс «{tz}» невідомий (приклад: Europe/Kyiv)")
     days = sorted({int(x) for x in form.getlist("schedule_weekdays") if str(x).isdigit() and int(x) < 7})
     set_setting(db, "schedule.weekdays", days)
+    from drophunter import skiplist
+    lines = [ln.strip() for ln in str(form.get("skip_list", "")).splitlines() if ln.strip()]
+    bad = skiplist.parse(lines)[3]
+    if bad:
+        errors.append("Великі сайти: незрозумілі рядки — " + ", ".join(bad[:5])
+                      + " (формат: google.* · x.com · *.gov.pl)")
+    else:
+        set_setting(db, "skip.list", lines)
     new_key = str(form.get("ahrefs_api_key", "")).strip()
     if form.get("ahrefs_clear_key") == "on":
         set_setting(db, "ahrefs.api_key", "")
@@ -126,7 +143,15 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         set_setting(db, "ahrefs.api_key", new_key)
     if errors:
         raise HTTPException(400, "; ".join(errors))
+    tasks._apply_skip()
     return RedirectResponse("/settings?saved=1", status_code=303)
+
+
+@router.post("/skip/tranco")
+def skip_tranco():
+    """Завантажити свіжий рейтинг Tranco (публічний безкоштовний список, ≈ 8 МБ) у фоні."""
+    tasks.tranco_refresh.defer()
+    return RedirectResponse("/settings?saved=4#skip", status_code=303)
 
 
 @router.post("/ahrefs/check")

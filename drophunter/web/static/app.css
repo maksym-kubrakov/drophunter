@@ -496,3 +496,27 @@ tr.rejected td { opacity: .55; }
   font-weight: 700; padding: 0 .45rem; line-height: 1.3rem; }
 .diff-strip { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; padding: .7rem 1rem; }
 .grid-2col { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.geo-row { margin-top: .8rem; max-width: 34rem; }
+.geo-row input { text-transform: uppercase; }
+.geo-cell { margin: 0; }
+.geo-cell input { margin: 0; padding: .2rem .4rem; height: auto; width: 5.5rem; text-transform: uppercase; font-size: .85rem; }
+.geo-cell input.missing { border-color: var(--yellow); background: var(--yellow-soft); }
+/* команда */
+.view-switch { display: flex; gap: 0; margin: 0 0 .4rem; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.view-switch .seg { flex: 1; margin: 0; padding: .3rem .4rem; font-size: .78rem; border: 0; border-radius: 0;
+  background: transparent; color: var(--muted); }
+.view-switch .seg.on { background: var(--accent-soft, rgba(255,122,26,.15)); color: var(--text); opacity: 1; }
+.inline { display: inline; margin: 0; }
+.inline select { margin: 0; padding: .2rem 1.8rem .2rem .4rem; height: auto; font-size: .85rem; }
+.inline-details { display: inline-block; margin: 0; }
+.inline-details > summary { list-style: none; display: inline-block; }
+.inline-details[open] .row-form { display: flex; gap: .4rem; margin-top: .4rem; }
+.row-form input { margin: 0; }
+.team-mark { display: block; font-size: .75rem; color: var(--yellow); }
+/* вибірковий прогін */
+fieldset.scope { margin: .6rem 0 1rem; border: 0; padding: 0; }
+fieldset.scope legend { font-weight: 600; margin-bottom: .3rem; }
+fieldset.scope .scope-pick { display: block; margin: .35rem 0 .2rem; max-width: 34rem; font-size: .85rem; }
+fieldset.scope select.scope-pick { height: auto; }
+.geo-mixed { color: var(--yellow); white-space: nowrap; }
+input.geo-mixed-input { border-color: var(--yellow); }

@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from drophunter.db import get_db
 from drophunter.settings_store import get_setting
+from drophunter.team import Me, params as team_params, src_vis, vis
 from drophunter.web.deps import require_login
 from drophunter.web.templating import templates
 
@@ -12,41 +13,45 @@ router = APIRouter(dependencies=[Depends(require_login)])
 
 
 @router.get("/", response_class=HTMLResponse)
-def dashboard(request: Request, db: Session = Depends(get_db)):
+def dashboard(request: Request, me: Me = Depends(require_login), db: Session = Depends(get_db)):
     stale_days = int(get_setting(db, "sources.stale_days"))
-    q = lambda sql, **kw: db.execute(text(sql), kw)  # noqa: E731
-    norm = dict(q("SELECT norm_status, count(*) FROM domains GROUP BY 1").all())
+    tp = team_params(me)
+    V, S = vis(me), src_vis(me)
+    U = "TRUE" if me.team else "u.user_id = :uid"
+    q = lambda sql, **kw: db.execute(text(sql), {**tp, **kw})  # noqa: E731
+    norm = dict(q(f"SELECT d.norm_status, count(*) FROM domains d WHERE {V} GROUP BY 1").all())
     data = {
-        "sources": q("SELECT count(*) FROM sources").scalar(),
+        "sources": q(f"SELECT count(*) FROM sources s WHERE {S}").scalar(),
         "sources_stale": q(
-            "SELECT count(*) FROM sources WHERE active AND (last_export_at IS NULL "
-            "OR last_export_at < now() - make_interval(days => :d))", d=stale_days).scalar(),
+            f"SELECT count(*) FROM sources s WHERE s.active AND {S} AND (s.last_export_at IS NULL "
+            "OR s.last_export_at < now() - make_interval(days => :d))", d=stale_days).scalar(),
         "stale_days": stale_days,
-        "uploads_imported": q("SELECT count(*) FROM uploads WHERE status='imported'").scalar(),
-        "uploads_pending": q("SELECT count(*) FROM uploads WHERE status IN ('analyzing','ready','importing')").scalar(),
+        "uploads_imported": q(f"SELECT count(*) FROM uploads u WHERE u.status='imported' AND {U}").scalar(),
+        "uploads_pending": q(f"SELECT count(*) FROM uploads u WHERE u.status IN ('analyzing','ready','importing') AND {U}").scalar(),
         "domains_total": sum(norm.values()),
         "domains_ok": norm.get("OK", 0),
         "domains_invalid": norm.get("INVALID", 0),
         "domains_excluded": norm.get("EXCLUDED", 0),
-        "domains_dr10": q("SELECT count(*) FROM domains WHERE norm_status='OK' AND max_dr >= 10").scalar(),
+        "domains_skipped": norm.get("SKIPPED", 0),
+        "domains_dr10": q(f"SELECT count(*) FROM domains d WHERE d.norm_status='OK' AND d.max_dr >= 10 AND {V}").scalar(),
         "last_uploads": q(
             "SELECT u.id, u.filename, u.source_domain, u.status, u.imported_at, "
             "(u.stats->>'imported_new_domains')::int AS new_domains "
-            "FROM uploads u ORDER BY u.id DESC LIMIT 8").all(),
+            f"FROM uploads u WHERE {U} ORDER BY u.id DESC LIMIT 8").all(),
         "last_run": q("SELECT id, status, finished_at, stats FROM runs WHERE status='done' "
                       "AND NOT coalesce((params->>'only_prefilter')::bool, false) ORDER BY id DESC LIMIT 1").first(),
         "active_run": q("SELECT id, status FROM runs WHERE status IN ('queued','running','stopping') ORDER BY id DESC LIMIT 1").first(),
-        "pf_pass": q("SELECT count(*) FROM domains WHERE prefilter_state='PASS'").scalar(),
-        "uploads_ready": q("SELECT count(*) FROM uploads WHERE status='ready'").scalar(),
-        "uploads_busy": q("SELECT count(*) FROM uploads WHERE status IN ('analyzing','importing')").scalar(),
-        "dns_never": q("SELECT count(*) FROM domains WHERE norm_status='OK' AND dns_state IS NULL").scalar(),
-        "avail_free": q("SELECT count(*) FROM domains WHERE avail_status IN ('AVAILABLE','PREMIUM')").scalar(),
-        "avail_soon": q("SELECT count(*) FROM domains WHERE avail_status='SOON_FREE'").scalar(),
-        "recommended": q("SELECT count(*) FROM domains WHERE 'recommended' = ANY(badges) "
-                         "AND user_status IS DISTINCT FROM 'rejected'").scalar(),
-        "free_no_ahrefs": q("SELECT count(*) FROM domains WHERE avail_status IN ('AVAILABLE','PREMIUM') "
-                            "AND prefilter_state='PASS' AND ah_fetched_at IS NULL").scalar(),
-        "avail_never": q("SELECT count(*) FROM domains WHERE prefilter_state='PASS' AND avail_checked_at IS NULL").scalar(),
+        "pf_pass": q(f"SELECT count(*) FROM domains d WHERE d.prefilter_state='PASS' AND {V}").scalar(),
+        "uploads_ready": q(f"SELECT count(*) FROM uploads u WHERE u.status='ready' AND {U}").scalar(),
+        "uploads_busy": q(f"SELECT count(*) FROM uploads u WHERE u.status IN ('analyzing','importing') AND {U}").scalar(),
+        "dns_never": q(f"SELECT count(*) FROM domains d WHERE d.norm_status='OK' AND d.dns_state IS NULL AND {V}").scalar(),
+        "avail_free": q(f"SELECT count(*) FROM domains d WHERE d.avail_status IN ('AVAILABLE','PREMIUM') AND {V}").scalar(),
+        "avail_soon": q(f"SELECT count(*) FROM domains d WHERE d.avail_status='SOON_FREE' AND {V}").scalar(),
+        "recommended": q(f"""SELECT count(*) FROM domains d LEFT JOIN user_domains ud ON ud.domain_id = d.id AND ud.user_id = :uid
+                             WHERE 'recommended' = ANY(d.badges) AND ud.status IS DISTINCT FROM 'rejected' AND {V}""").scalar(),
+        "free_no_ahrefs": q(f"SELECT count(*) FROM domains d WHERE d.avail_status IN ('AVAILABLE','PREMIUM') "
+                            f"AND d.prefilter_state='PASS' AND d.ah_fetched_at IS NULL AND {V}").scalar(),
+        "avail_never": q(f"SELECT count(*) FROM domains d WHERE d.prefilter_state='PASS' AND d.avail_checked_at IS NULL AND {V}").scalar(),
         "jobs": dict(q("SELECT status::text, count(*) FROM procrastinate_jobs "
                        "WHERE status IN ('todo','doing','failed') GROUP BY 1").all()),
     }
@@ -54,7 +59,7 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
     from drophunter.settings_store import all_settings
     st = all_settings(db)
     nxt = next_step(data)
-    rem = [r for r in reminders.build(db) if r["href"] != nxt.get("href")]
+    rem = [r for r in reminders.build(db, me) if r["href"] != nxt.get("href")]
     last = q("""SELECT id, stats->'diff' FROM runs WHERE status='done' AND stats ? 'diff'
                 ORDER BY id DESC LIMIT 1""").first()
     done_today = q("""SELECT 1 FROM runs WHERE params->>'scheduled_for' = to_char(now() AT TIME ZONE :tz, 'YYYY-MM-DD')""",
@@ -66,10 +71,10 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
 
 
 @router.get("/reminders/count", response_class=HTMLResponse)
-def reminders_count(db: Session = Depends(get_db)):
+def reminders_count(me: Me = Depends(require_login), db: Session = Depends(get_db)):
     """Лічильник у бічній панелі: скільки нагадувань вимагають уваги (термінові + попередження)."""
     from drophunter import reminders
-    n = sum(1 for r in reminders.build(db) if r["level"] != "info")
+    n = sum(1 for r in reminders.build(db, me) if r["level"] != "info")
     return HTMLResponse(f'<span class="nav-count" title="Нагадувань: {n}">{n}</span>' if n else "<span></span>")
 
 

@@ -9,6 +9,7 @@
   <span class="badge big {{ RUN_STATUS[r.status][1] }}">{{ RUN_STATUS[r.status][0] }}</span>
   <span class="meta">тривалість: {{ duration(r.started_at, r.finished_at) }}</span>
   {% if (r.params or {}).get('scheduled') %}<span class="badge muted">⏰ за розкладом</span>{% endif %}
+  {% set sc = (r.params or {}).get('scope') or {} %}{% if sc.get('label') %}<span class="badge muted">{{ sc.label }}</span>{% endif %}
   {% if ah.get('auto_approved') %}<span class="badge muted" title="Прогноз у межах вашого ліміту автопідтвердження">Ahrefs підтверджено автоматично</span>{% endif %}
   {% if r.status in ('queued', 'running') %}
     <form method="post" action="/runs/{{ r.id }}/stop" class="inline"><button class="small ghost">⏸ Зупинити</button></form>

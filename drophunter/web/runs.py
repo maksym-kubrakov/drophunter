@@ -7,6 +7,8 @@ from drophunter import tasks
 from drophunter.db import get_db
 from drophunter.models import Run
 from drophunter.pipeline.prefilter import REASON_LABELS
+from drophunter.importer.normalize import OK as NORM_OK, normalize
+from drophunter.team import Me, params as team_params, src_vis, vis
 from drophunter.web.deps import require_login
 from drophunter.web.templating import templates
 
@@ -20,19 +22,26 @@ def active_run(db: Session) -> Run | None:
 
 
 @router.get("", response_class=HTMLResponse)
-def runs_page(request: Request, db: Session = Depends(get_db)):
-    runs = db.scalars(select(Run).order_by(Run.id.desc()).limit(50)).all()
-    due = db.execute(text("""SELECT
-        count(*) FILTER (WHERE dns_state IS NULL) AS never,
-        count(*) FILTER (WHERE dns_state IS NOT NULL) AS checked
-        FROM domains WHERE norm_status='OK'""")).mappings().one()
-    avail_due = db.execute(text("""SELECT
-        count(*) FILTER (WHERE avail_checked_at IS NULL) AS never,
-        count(*) FILTER (WHERE avail_checked_at IS NOT NULL) AS checked
-        FROM domains WHERE norm_status='OK' AND prefilter_state='PASS'""")).mappings().one()
+def runs_page(request: Request, error: str = "", me: Me = Depends(require_login), db: Session = Depends(get_db)):
+    tp = team_params(me)
+    runs = db.execute(text("""SELECT r.*, coalesce(u.display_name, u.username) AS who FROM runs r
+                              LEFT JOIN users u ON u.id = r.user_id ORDER BY r.id DESC LIMIT 50""")).mappings().all()
+    due = db.execute(text(f"""SELECT
+        count(*) FILTER (WHERE d.dns_state IS NULL) AS never,
+        count(*) FILTER (WHERE d.dns_state IS NOT NULL) AS checked
+        FROM domains d WHERE d.norm_status='OK' AND {vis(me)}"""), tp).mappings().one()
+    avail_due = db.execute(text(f"""SELECT
+        count(*) FILTER (WHERE d.avail_checked_at IS NULL) AS never,
+        count(*) FILTER (WHERE d.avail_checked_at IS NOT NULL) AS checked,
+        min(d.avail_checked_at) AS oldest
+        FROM domains d WHERE d.norm_status='OK' AND d.prefilter_state='PASS' AND {vis(me)}"""), tp).mappings().one()
+    srcs = db.execute(text(f"""SELECT s.id, s.domain, s.geo, (SELECT count(*) FROM links l WHERE l.source_id = s.id) AS n
+                               FROM sources s WHERE {src_vis(me)} ORDER BY s.geo NULLS LAST, s.domain"""), tp).mappings().all()
+    geos = db.execute(text(f"""SELECT g AS geo, count(*) AS n FROM sources s, unnest(string_to_array(s.geo, ',')) g
+                               WHERE {src_vis(me)} GROUP BY 1 ORDER BY 2 DESC, 1"""), tp).mappings().all()
     return templates.TemplateResponse(request, "runs.html", {
-        "runs": runs, "active": active_run(db), "due": due, "avail_due": avail_due,
-        "services": services_state(db), "nav": "runs"})
+        "runs": runs, "active": active_run(db), "due": due, "avail_due": avail_due, "srcs": srcs, "geos": geos,
+        "error": error, "services": services_state(db), "nav": "runs"})
 
 
 def services_state(db: Session):
@@ -42,31 +51,77 @@ def services_state(db: Session):
 
 
 @router.post("/services/reset")
-def service_reset(service: str = Form(...), db: Session = Depends(get_db)):
+def service_reset(service: str = Form(...), me: Me = Depends(require_login), db: Session = Depends(get_db)):
     """Зняти паузу з сервісу вручну (якщо впевнені, що ліміт уже минув)."""
     db.execute(text("UPDATE service_state SET open_until=NULL, failures=0 WHERE service=:s"), {"s": service})
     db.commit()
     return RedirectResponse("/runs#services", status_code=303)
 
 
-def _start(db: Session, params: dict) -> Run:
+def _start(db: Session, params: dict, me: Me | None = None) -> Run:
     if active_run(db):
         raise HTTPException(409, "Прогін уже йде — дочекайтесь завершення або зупиніть його")
-    run = Run(kind="pipeline", status="queued", params=params, stats={})
+    run = Run(kind="pipeline", status="queued", params=params, stats={}, user_id=me.id if me else None)
     db.add(run)
     db.commit()
     tasks.run_pipeline.defer(run_id=run.id)
     return run
 
 
+SCOPE_KINDS = {"due": "Нове й те, що пора перевірити", "all": "Усе заново", "source": "Джерело",
+               "geo": "ГЕО", "names": "Конкретні домени"}
+MAX_NAMES = 5000
+
+
+def _err(msg: str) -> RedirectResponse:
+    from urllib.parse import quote
+    return RedirectResponse(f"/runs?error={quote(msg)}#new", status_code=303)
+
+
 @router.post("")
-def run_start(force_dns: str = Form(""), only_prefilter: str = Form(""), force_avail: str = Form(""),
-              only_avail: str = Form(""), only_ahrefs: str = Form(""), db: Session = Depends(get_db)):
-    params = {"force_dns": force_dns == "on", "only_prefilter": only_prefilter == "on",
-              "force_avail": force_avail == "on", "only_avail": only_avail == "on"}
-    if only_ahrefs == "on":
+async def run_start(request: Request, me: Me = Depends(require_login), db: Session = Depends(get_db)):
+    form = await request.form()
+    on = lambda k: form.get(k) == "on"  # noqa: E731
+    kind = str(form.get("scope", "due"))
+    kind = kind if kind in SCOPE_KINDS else "due"
+    force = on("force") or kind == "all"
+    params = {"force_dns": on("force_dns") or force, "only_prefilter": on("only_prefilter"),
+              "force_avail": on("force_avail") or force, "only_avail": on("only_avail")}
+    scope: dict = {"kind": kind, "user": None if me.team else me.id}
+    tp = team_params(me)
+    if kind == "source":
+        ids = [int(x) for x in form.getlist("sources") if str(x).isdigit()]
+        ids = [r[0] for r in db.execute(text(f"SELECT s.id FROM sources s WHERE s.id = ANY(:ids) AND {src_vis(me)}"),
+                                        {**tp, "ids": ids}).all()]
+        if not ids:
+            return _err("Оберіть хоча б одне джерело")
+        scope["sources"] = ids
+        names = db.execute(text("SELECT domain FROM sources WHERE id = ANY(:ids) ORDER BY domain"), {"ids": ids}).scalars().all()
+        scope["label"] = "Джерела: " + ", ".join(names[:5]) + (f" і ще {len(names) - 5}" if len(names) > 5 else "")
+    elif kind == "geo":
+        geo = [g.strip().upper() for g in form.getlist("geo") if str(g).strip()]
+        if not geo:
+            return _err("Оберіть ГЕО")
+        scope["geo"], scope["label"] = geo, "ГЕО: " + ", ".join(geo)
+    elif kind == "names":
+        raw = [x for x in str(form.get("names", "")).replace(",", "\n").split() if x.strip()][:MAX_NAMES]
+        wanted = {n.name for n in map(normalize, raw) if n.status == NORM_OK}
+        found = db.execute(text(f"SELECT d.name FROM domains d WHERE d.name = ANY(:n) AND {vis(me)}"),
+                           {**tp, "n": list(wanted)}).scalars().all()
+        if not found:
+            return _err("Жодного з цих доменів немає серед ваших — спершу завантажте вигрузку з ними")
+        scope["names"] = sorted(found)
+        scope["label"] = f"Конкретні домени: {len(found)}" + (f" (не знайдено серед ваших: {len(wanted) - len(found)})"
+                                                            if len(wanted) > len(found) else "")
+        params.update(force_dns=True, force_avail=True)
+    elif kind == "all":
+        scope["label"] = "Усі сайти команди заново" if me.team else "Усі мої сайти заново"
+    if kind in ("source", "geo", "names") and not me.team:
+        scope["label"] += " · лише мої сайти"
+    params["scope"] = scope
+    if on("only_ahrefs"):
         params["phase"] = "ahrefs"
-    run = _start(db, params)
+    run = _start(db, params, me)
     return RedirectResponse(f"/runs/{run.id}", status_code=303)
 
 
@@ -79,13 +134,13 @@ def _ctx(db: Session, run: Run) -> dict:
 
 
 @router.get("/indicator", response_class=HTMLResponse)
-def run_indicator(request: Request, db: Session = Depends(get_db)):
+def run_indicator(request: Request, me: Me = Depends(require_login), db: Session = Depends(get_db)):
     """Маленький блок у бічній панелі: чи йде зараз прогін і на якому він етапі."""
     return templates.TemplateResponse(request, "partials/run_indicator.html", {"run": active_run(db)})
 
 
 @router.get("/{run_id}", response_class=HTMLResponse)
-def run_detail(request: Request, run_id: int, db: Session = Depends(get_db)):
+def run_detail(request: Request, run_id: int, me: Me = Depends(require_login), db: Session = Depends(get_db)):
     run = db.get(Run, run_id)
     if run is None:
         raise HTTPException(404)
@@ -93,7 +148,7 @@ def run_detail(request: Request, run_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/{run_id}/live", response_class=HTMLResponse)
-def run_live(request: Request, run_id: int, db: Session = Depends(get_db)):
+def run_live(request: Request, run_id: int, me: Me = Depends(require_login), db: Session = Depends(get_db)):
     run = db.get(Run, run_id)
     if run is None:
         raise HTTPException(404)
@@ -101,7 +156,7 @@ def run_live(request: Request, run_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{run_id}/stop")
-def run_stop(run_id: int, db: Session = Depends(get_db)):
+def run_stop(run_id: int, me: Me = Depends(require_login), db: Session = Depends(get_db)):
     run = db.get(Run, run_id)
     if run and run.status in ("queued", "running"):
         run.status = "stopping"
@@ -110,7 +165,7 @@ def run_stop(run_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{run_id}/ahrefs")
-def run_ahrefs_decision(run_id: int, decision: str = Form(...), db: Session = Depends(get_db)):
+def run_ahrefs_decision(run_id: int, decision: str = Form(...), me: Me = Depends(require_login), db: Session = Depends(get_db)):
     """Підтвердження витрат Ahrefs: approve — тягнути метрики, skip — завершити без Ahrefs."""
     run = db.get(Run, run_id)
     if run is None:
@@ -124,7 +179,7 @@ def run_ahrefs_decision(run_id: int, decision: str = Form(...), db: Session = De
 
 
 @router.post("/{run_id}/resume")
-def run_resume(run_id: int, db: Session = Depends(get_db)):
+def run_resume(run_id: int, me: Me = Depends(require_login), db: Session = Depends(get_db)):
     run = db.get(Run, run_id)
     if run is None:
         raise HTTPException(404)

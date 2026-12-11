@@ -41,7 +41,7 @@ def ensure_admin(db: Session, username: str, password: str) -> str:
         return "користувачі вже існують — пропускаю"
     if not password:
         return "ADMIN_PASSWORD не задано — адміна не створено"
-    db.add(User(username=username, password_hash=hash_password(password)))
+    db.add(User(username=username, password_hash=hash_password(password), role="admin"))
     db.commit()
     return f"створено адміна «{username}»"
 
@@ -49,9 +49,9 @@ def ensure_admin(db: Session, username: str, password: str) -> str:
 def set_password(db: Session, username: str, password: str) -> str:
     user = db.scalar(select(User).where(User.username == username))
     if user is None:
-        db.add(User(username=username, password_hash=hash_password(password)))
+        db.add(User(username=username, password_hash=hash_password(password), role="admin"))
         db.commit()
-        return f"створено користувача «{username}»"
+        return f"створено адміністратора «{username}»"
     user.password_hash = hash_password(password)
     db.commit()
     return f"пароль «{username}» змінено"

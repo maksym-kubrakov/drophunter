@@ -63,6 +63,39 @@ def nask_deleted(timestamp: int, force: bool = False) -> None:
 @app.task(name="renormalize", queue="import", lock="import")
 def renormalize() -> None:
     importer.renormalize_all()
+    _apply_skip()
+
+
+def _apply_skip() -> dict:
+    from drophunter import skiplist
+    from drophunter.db import SessionLocal, pg_connect
+    from drophunter.settings_store import all_settings
+    with SessionLocal() as db:
+        s = all_settings(db)
+    with pg_connect() as conn:
+        conn.autocommit = True
+        return skiplist.apply(conn, s)
+
+
+@app.task(name="tranco_refresh", queue="import", lock="tranco")
+def tranco_refresh() -> None:
+    """Оновити рейтинг популярних сайтів (Tranco) і перепозначити домени. Лише за кнопкою або в прогоні."""
+    from drophunter import skiplist
+    from drophunter.db import SessionLocal, pg_connect
+    from drophunter.settings_store import all_settings, set_setting
+    with SessionLocal() as db:
+        s = all_settings(db)
+    with pg_connect() as conn:
+        conn.autocommit = True
+        try:
+            skiplist.refresh_tranco(conn, s)
+        except Exception as e:  # noqa: BLE001
+            with SessionLocal() as db:
+                set_setting(db, "skip.tranco_error", f"{type(e).__name__}: {e}"[:300])
+            raise
+        with SessionLocal() as db:
+            set_setting(db, "skip.tranco_error", "")
+        skiplist.apply(conn, s)
 
 
 @app.task(name="ahrefs_fetch", queue="ahrefs", lock="ahrefs")

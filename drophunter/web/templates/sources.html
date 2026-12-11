@@ -12,8 +12,11 @@
   <tbody>
   {% for r in rows %}{% set age = days_since(r.last_export_at) %}
     <tr hx-post="/sources/{{ r.id }}" hx-trigger="change" hx-include="closest tr" hx-target="#saved-{{ r.id }}">
-      <td><a class="dom" href="/domains?source_id={{ r.id }}">{{ r.domain }}</a></td>
-      <td><input name="geo" value="{{ r.geo or '' }}" size="4" class="tiny"></td>
+      <td><a class="dom" href="/domains?source_id={{ r.id }}">{{ r.domain }}</a>
+        {% if current_me(request).team and r.owners %}<br><small class="muted">👥 {{ r.owners }}</small>{% endif %}</td>
+      <td><input name="geo" value="{{ (r.geo or '')|replace(',', ', ') }}" size="7" class="tiny {{ 'geo-mixed-input' if ',' in (r.geo or '') }}"
+                 title="{{ 'Кілька ГЕО: сайт із загальною зоною приходив у пачках різних країн — сумнівне. Впишіть точне, якщо знаєте.' if ',' in (r.geo or '') else 'ГЕО сайту. Можна кілька через кому.' }}"
+                 aria-label="ГЕО {{ r.domain }}"></td>
       <td><select name="group_id" class="tiny">
             <option value="">—</option>
             {% for g in groups %}<option value="{{ g.id }}" {% if g.id == r.group_id %}selected{% endif %}>{{ g.name }}</option>{% endfor %}

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import (BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, Numeric,
+from sqlalchemy import (BigInteger, text, Boolean, DateTime, ForeignKey, Index, Integer, Numeric,
                         String, Text, func)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -24,6 +24,35 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(64), unique=True)
     password_hash: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = now_col()
+    role: Mapped[str] = mapped_column(String(16), default="member", server_default="member")  # admin / member
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    display_name: Mapped[str | None] = mapped_column(String(64))
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class UserSource(Base):
+    """Чиї це сайти-джерела: хто їх завантажував (один сайт може бути в кількох людей)."""
+    __tablename__ = "user_sources"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), primary_key=True, index=True)
+    added_at: Mapped[datetime] = now_col()
+
+
+class UserDomain(Base):
+    """Особистий статус і нотатка користувача щодо домену («В роботі», «Куплено»…)."""
+    __tablename__ = "user_domains"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    domain_id: Mapped[int] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), primary_key=True, index=True)
+    status: Mapped[str | None] = mapped_column(String(32))
+    status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    note: Mapped[str | None] = mapped_column(Text)
+
+
+class PopularDomain(Base):
+    """Рейтинг найпопулярніших сайтів (Tranco) — такі домени не перевіряємо."""
+    __tablename__ = "popular_domains"
+    name: Mapped[str] = mapped_column(String(300), primary_key=True)
+    rank: Mapped[int] = mapped_column(Integer, index=True)
 
 
 class SourceGroup(Base):
@@ -40,7 +69,7 @@ class Source(Base):
     __tablename__ = "sources"
     id: Mapped[int] = mapped_column(primary_key=True)
     domain: Mapped[str] = mapped_column(String(253), unique=True)
-    geo: Mapped[str | None] = mapped_column(String(16), index=True)
+    geo: Mapped[str | None] = mapped_column(String(64), index=True)  # «PL» або кілька: «IT,PL»
     group_id: Mapped[int | None] = mapped_column(ForeignKey("source_groups.id", ondelete="SET NULL"))
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     notes: Mapped[str | None] = mapped_column(Text)
@@ -56,12 +85,13 @@ class Upload(Base):
     """Один завантажений CSV-файл."""
     __tablename__ = "uploads"
     id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     filename: Mapped[str] = mapped_column(Text)
     stored_path: Mapped[str] = mapped_column(Text)
     file_sha256: Mapped[str] = mapped_column(String(64), unique=True)
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     source_domain: Mapped[str | None] = mapped_column(String(253))  # з імені файлу, можна змінити
-    geo: Mapped[str | None] = mapped_column(String(16))
+    geo: Mapped[str | None] = mapped_column(String(64))
     source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id", ondelete="SET NULL"), index=True)
     export_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     export_mode: Mapped[str | None] = mapped_column(String(32))
@@ -125,9 +155,6 @@ class Domain(Base):
     badge_why: Mapped[dict | None] = mapped_column(JSONB)        # плашка → пояснення
     scored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Ручне: статус користувача (Куплено / В роботі / Відкласти / Відхилено), нотатка, теги, рекомендації
-    user_status: Mapped[str | None] = mapped_column(String(32), index=True)
-    user_status_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    notes: Mapped[str | None] = mapped_column(Text)
     tags: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     recommendations: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = now_col()
@@ -160,6 +187,7 @@ class DomainEvent(Base):
     """Історія переходів станів (ALIVE→NXDOMAIN, TAKEN→AVAILABLE ...)."""
     __tablename__ = "domain_events"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     domain_id: Mapped[int] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
     at: Mapped[datetime] = now_col()
     kind: Mapped[str] = mapped_column(String(32))  # dns / availability / user / import ...
@@ -173,6 +201,7 @@ class Run(Base):
     """Прогін воронки (або окремого етапу)."""
     __tablename__ = "runs"
     id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     kind: Mapped[str] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(16), default="pending")
     params: Mapped[dict | None] = mapped_column(JSONB)

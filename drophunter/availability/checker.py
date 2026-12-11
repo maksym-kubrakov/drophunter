@@ -118,9 +118,14 @@ class Checker:
                           raw=rdap_raw, http_code=404)
         patterns = rule.whois_patterns or rules.generic_whois_patterns()
         src = f"{svc_name}+whois:{server}"
-        if (p := rules.match_any(text, patterns.get("reserved"))):
-            r = Result(RESERVED, src, "RDAP «не знайдено», але WHOIS реєстру: зарезервований — зареєструвати не можна",
-                       raw=text[:RAW_LIMIT], http_code=None)
+        extra = rules.unknown_lines(text, rule.whois_free_only) if rule.whois_free_only else []
+        if rules.match_any(text, patterns.get("reserved")):
+            line = rules.matched_line(text, patterns.get("reserved"))
+            r = Result(RESERVED, src, "RDAP «не знайдено», але WHOIS реєстру каже, що зареєструвати не можна"
+                       + (f": «{line}»" if line else ""), raw=text[:RAW_LIMIT], http_code=None)
+        elif rules.match_any(text, patterns.get("free")) and extra:
+            r = Result(UNKNOWN, src, f"WHOIS каже «не зареєстрований», але має приписку «{extra[0]}» — "
+                       "перевірте вручну в реєстратора", raw=text[:RAW_LIMIT])
         elif rules.match_any(text, patterns.get("free")):
             r = self._premium(Result(AVAILABLE, src, "Реєстр: не зареєстрований (RDAP 404 + WHOIS)",
                                      raw=text[:RAW_LIMIT]), name, suffix, rule)
@@ -139,7 +144,7 @@ class Checker:
         src = f"whois:{server}"
         if text is None:
             return Result(UNKNOWN, src, f"WHOIS не відповів: {err}")
-        status, detail = classify_whois(text, rule.whois_patterns)
+        status, detail = classify_whois(text, rule.whois_patterns, rule.whois_free_only)
         r = Result(status, src, detail, whois_statuses(text), whois_expiry(text), text[:RAW_LIMIT])
         if status == AVAILABLE:
             r = self._premium(r, name, rule.zone, rule)
@@ -201,13 +206,17 @@ class Checker:
         return None, err
 
 
-def classify_whois(text: str, patterns: dict) -> tuple[str, str]:
+def classify_whois(text: str, patterns: dict, free_only=None) -> tuple[str, str]:
     """Статус за перевіреними патернами зони. Порядок: зарезервований → звільняється → вільний → зайнятий."""
     if rules.match_any(text, patterns.get("reserved")):
-        return RESERVED, "WHOIS реєстру: зарезервований — зареєструвати не можна"
+        line = rules.matched_line(text, patterns.get("reserved"))
+        return RESERVED, "WHOIS реєстру: зареєструвати не можна" + (f" — «{line}»" if line else "")
     if rules.match_any(text, patterns.get("soon_free")):
         return SOON_FREE, "WHOIS реєстру: звільняється (" + ", ".join(whois_statuses(text)) + ")"
     if rules.match_any(text, patterns.get("free")):
+        extra = rules.unknown_lines(text, free_only) if free_only else []
+        if extra:
+            return UNKNOWN, f"WHOIS каже «не зареєстрований», але має приписку «{extra[0]}» — перевірте вручну"
         return AVAILABLE, "WHOIS реєстру: не зареєстрований"
     if rules.match_any(text, patterns.get("taken")):
         st = whois_statuses(text)

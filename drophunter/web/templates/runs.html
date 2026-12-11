@@ -15,27 +15,58 @@
     <a class="button" href="/runs/{{ active.id }}">Дивитись прогрес →</a>
   </div>
 {% else %}
-<form method="post" action="/runs" class="panel">
+{% set me = current_me(request) %}
+<form method="post" action="/runs" class="panel" id="new">
   <div class="panel-head">
     <div>
       <h3>Новий прогін</h3>
       <p class="muted" style="margin:.3rem 0 0">
+        {% if me.team %}Уся команда.{% else %}Лише ваші сайти.{% endif %}
         {% if due.never %}Нових доменів (ще не перевірялись): <b class="ok-text">{{ due.never|num }}</b>. {% endif %}
-        Уже перевірених: <b>{{ due.checked|num }}</b> — з них повторно підуть лише ті, у кого минув термін.
-        {% if avail_due.never %}<br>Доступність ще не перевірена для <b class="ok-text">{{ avail_due.never|num }}</b> доменів, що пройшли префільтр.{% endif %}</p>
+        Уже перевірених: <b>{{ due.checked|num }}</b>.
+        {% if avail_due.never %}<br>Доступність ще не перевірена для <b class="ok-text">{{ avail_due.never|num }}</b> доменів, що пройшли префільтр.{% endif %}
+        {% if avail_due.oldest %}<br>Найдавніша перевірка доступності: {{ avail_due.oldest|ago }}.{% endif %}</p>
     </div>
     <button type="submit">▶ Запустити прогін</button>
   </div>
+  {% if error %}<p class="msg err">{{ error }}</p>{% endif %}
+
+  <fieldset class="scope">
+    <legend>Що перевірити</legend>
+    <label class="check"><input type="radio" name="scope" value="due" checked>
+      <span>Нове й те, що пора перевірити<small>Звичайний прогін: уже перевірене повторно йде, лише коли минув термін
+        (терміни — у Налаштуваннях). Найдешевший і найшвидший.</small></span></label>
+    <label class="check"><input type="radio" name="scope" value="all">
+      <span>{{ 'Усі сайти команди' if me.team else 'Усі мої сайти' }} заново<small>Ігнорує терміни: усі домени ще раз через DNS і реєстри.
+        Зручно раз на тиждень-два. .pl іде повільно — NASK пускає ~1 запит на 2 с.</small></span></label>
+    <label class="check"><input type="radio" name="scope" value="source" {% if not srcs %}disabled{% endif %}>
+      <span>Лише вибрані джерела
+        <select name="sources" multiple size="{{ [srcs|length, 6]|min if srcs else 2 }}" aria-label="Джерела" class="scope-pick">
+          {% for x in srcs %}<option value="{{ x.id }}">{{ x.domain }}{% if x.geo %} · {{ x.geo|replace(',', ', ') }}{% endif %} · {{ x.n|num }}</option>{% endfor %}
+        </select><small>Ctrl / ⌘ — вибрати кілька.</small></span></label>
+    <label class="check"><input type="radio" name="scope" value="geo" {% if not geos %}disabled{% endif %}>
+      <span>Лише ГЕО
+        <select name="geo" multiple size="{{ [geos|length, 5]|min if geos else 2 }}" aria-label="ГЕО" class="scope-pick">
+          {% for g in geos %}<option value="{{ g.geo }}">{{ g.geo }} · {{ g.n }} джерел</option>{% endfor %}
+        </select></span></label>
+    <label class="check"><input type="radio" name="scope" value="names">
+      <span>Конкретні домени
+        <textarea name="names" rows="3" placeholder="по одному на рядок або через кому" class="scope-pick"></textarea>
+        <small>Завжди перевіряються заново. Лише домени, що вже є серед ваших сайтів.</small></span></label>
+    <label class="check"><input type="checkbox" name="force" checked>
+      <span>Для джерела / ГЕО — перевірити заново, навіть якщо нещодавно перевірялись</span></label>
+  </fieldset>
+
   <details class="more" style="margin:0">
     <summary>Додаткові параметри</summary>
     <label class="check"><input type="checkbox" name="force_dns">
-      <span>Перевірити DNS для всіх доменів заново<small>Ігнорує терміни. Для 400 тис. доменів — близько 10 хв.</small></span></label>
+      <span>Перевірити DNS заново для всіх вибраних<small>Ігнорує терміни. Для 400 тис. доменів — близько 10 хв.</small></span></label>
     <label class="check"><input type="checkbox" name="only_prefilter">
       <span>Лише переграти префільтр, без DNS і доступності<small>Секунди. Корисно після зміни спам-словника або порогів у налаштуваннях.</small></span></label>
     <label class="check"><input type="checkbox" name="only_avail">
       <span>Лише перевірити доступність<small>Без DNS і префільтра — для тих, що вже пройшли префільтр і в кого минув термін.</small></span></label>
     <label class="check"><input type="checkbox" name="force_avail">
-      <span>Перевірити доступність заново для всіх<small>Ігнорує терміни. .pl іде повільно (NASK пускає ~1 запит на 2 с).</small></span></label>
+      <span>Перевірити доступність заново для всіх вибраних<small>Ігнорує терміни.</small></span></label>
   </details>
 </form>
 {% endif %}
@@ -47,7 +78,10 @@
     <th class="r">Кандидатів</th><th class="r">Пройшли префільтр</th><th class="r">Вільні</th></tr></thead>
   <tbody>
   {% for r in runs %}{% set s = r.stats or {} %}{% set st = s.get('stages', {}) %}
-    <tr><td><a href="/runs/{{ r.id }}">№{{ r.id }}</a>{% if (r.params or {}).get("scheduled") %} <span title="За розкладом">⏰</span>{% endif %}</td><td>{{ r.started_at|dt }}</td>
+    {% set sc = (r.params or {}).get('scope') or {} %}
+    <tr><td><a href="/runs/{{ r.id }}">№{{ r.id }}</a>{% if (r.params or {}).get("scheduled") %} <span title="За розкладом">⏰</span>{% endif %}
+        {% if r.who %}<br><small class="muted">{{ r.who }}</small>{% endif %}</td><td>{{ r.started_at|dt }}
+        {% if sc.get('label') %}<br><small class="muted">{{ sc.label }}</small>{% endif %}</td>
       <td class="muted">{% if r.finished_at %}{{ duration(r.started_at, r.finished_at) }}{% elif r.status in ('running', 'queued', 'stopping') %}{{ duration(r.started_at) }}…{% else %}—{% endif %}</td>
       <td><span class="badge {{ RUN_STATUS[r.status][1] }}" {% if r.error %}title="{{ r.error }}"{% endif %}>{{ RUN_STATUS[r.status][0] }}</span>
         {% if (r.params or {}).get('only_prefilter') %}<small class="muted">лише префільтр</small>{% elif (r.params or {}).get('force_dns') %}<small class="muted">повний DNS</small>{% endif %}</td>

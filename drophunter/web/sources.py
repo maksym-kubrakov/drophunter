@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from drophunter.db import get_db
 from drophunter.models import Source, SourceGroup
 from drophunter.settings_store import get_setting, set_setting
+from drophunter.team import Me, params as team_params, src_vis
 from drophunter.web.deps import require_login
 from drophunter.web.templating import templates
 from drophunter.web.uploads import _clean_geo
@@ -14,19 +15,23 @@ from drophunter.web.uploads import _clean_geo
 router = APIRouter(prefix="/sources", dependencies=[Depends(require_login)])
 
 
-def _rows(db: Session):
-    return db.execute(text("""
+def _rows(db: Session, me: Me):
+    return db.execute(text(f"""
         SELECT s.id, s.domain, s.geo, s.group_id, g.name AS group_name, s.active, s.notes, s.last_export_at,
                (SELECT count(*) FROM links l WHERE l.source_id = s.id) AS links,
                (SELECT count(*) FROM uploads u WHERE u.source_id = s.id) AS uploads
+        , (SELECT string_agg(coalesce(u.display_name, u.username), ', ') FROM user_sources us JOIN users u ON u.id = us.user_id
+             WHERE us.source_id = s.id) AS owners
         FROM sources s LEFT JOIN source_groups g ON g.id = s.group_id
-        ORDER BY s.geo NULLS LAST, s.domain""")).all()
+        WHERE {src_vis(me)}
+        ORDER BY s.geo NULLS LAST, s.domain"""), team_params(me)).all()
 
 
-def network_hints(db: Session) -> list[dict]:
+def network_hints(db: Session, me: Me) -> list[dict]:
     """Підказки «можлива мережа видань»: джерела з однаковим набором NS або спільною IP-адресою.
     Однакова пара NS у Cloudflare (напр. ada/bob.ns.cloudflare.com) = один акаунт — сильний сигнал."""
-    rows = db.execute(text("SELECT id, domain, group_id, dns_info FROM sources WHERE dns_info IS NOT NULL")).all()
+    rows = db.execute(text(f"SELECT s.id, s.domain, s.group_id, s.dns_info FROM sources s "
+                           f"WHERE s.dns_info IS NOT NULL AND {src_vis(me)}"), team_params(me)).all()
     by_key: dict[tuple, list] = {}
     for r in rows:
         info = r.dns_info or {}
@@ -64,21 +69,24 @@ async def group_from_hint(request: Request, db: Session = Depends(get_db)):
 
 
 @router.get("", response_class=HTMLResponse)
-def sources_page(request: Request, db: Session = Depends(get_db)):
+def sources_page(request: Request, me: Me = Depends(require_login), db: Session = Depends(get_db)):
     groups = db.scalars(select(SourceGroup).order_by(SourceGroup.name)).all()
     group_sizes = dict(db.execute(text("SELECT group_id, count(*) FROM sources GROUP BY 1")).all())
     return templates.TemplateResponse(request, "sources.html", {
-        "rows": _rows(db), "groups": groups, "group_sizes": group_sizes,
+        "rows": _rows(db, me), "groups": groups, "group_sizes": group_sizes,
         "stale_days": int(get_setting(db, "sources.stale_days")), "nav": "sources",
-        "hints": network_hints(db),
+        "hints": network_hints(db, me),
     })
 
 
 @router.post("/{source_id}", response_class=HTMLResponse)
 def source_update(request: Request, source_id: int, geo: str = Form(""), group_id: str = Form(""),
-                  active: str = Form(""), notes: str = Form(""), db: Session = Depends(get_db)):
+                  active: str = Form(""), notes: str = Form(""), me: Me = Depends(require_login),
+                  db: Session = Depends(get_db)):
     s = db.get(Source, source_id)
-    if s is None:
+    mine = db.execute(text("SELECT 1 FROM user_sources WHERE user_id=:u AND source_id=:s"),
+                      {"u": me.id, "s": source_id}).first()
+    if s is None or not (mine or me.is_admin):
         raise HTTPException(404)
     s.geo = _clean_geo(geo)
     s.group_id = int(group_id) if group_id.isdigit() else None

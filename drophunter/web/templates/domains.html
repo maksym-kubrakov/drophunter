@@ -88,7 +88,7 @@
         {% if r.unicode_name %}<small class="muted">{{ r.name }}</small>{% endif %}
         {% if r.norm_status != 'INVALID' %}<span class="ext">
           <a href="https://web.archive.org/web/*/{{ r.name }}" target="_blank" rel="noopener noreferrer" title="Web Archive">WA</a>
-          <a href="https://app.ahrefs.com/site-explorer/overview/v2/subdomains/live?target={{ r.name }}" target="_blank" rel="noopener noreferrer" title="Ahrefs">AH</a>
+          <a href="https://app.ahrefs.com/v2-site-explorer/overview?mode=subdomains&target={{ r.name }}" target="_blank" rel="noopener noreferrer" title="Ahrefs">AH</a>
           <button type="button" data-copy="{{ r.name }}" title="Скопіювати назву">⧉</button>
         </span>{% endif %}
       </div></td>

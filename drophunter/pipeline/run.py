@@ -66,6 +66,43 @@ def _settings() -> dict:
         return all_settings(db)
 
 
+def scope_sql(params: dict) -> tuple[str, dict]:
+    """Які домени бере цей прогін (alias d). Порожній scope — усі.
+    scope = {"user": id — лише сайти користувача, "sources": [id], "geo": ["PL"], "names": ["a.pl"]}"""
+    sc = params.get("scope") or {}
+    conds, args = [], {}
+    if sc.get("user"):
+        conds.append("EXISTS (SELECT 1 FROM links l_ JOIN user_sources us_ ON us_.source_id = l_.source_id "
+                     "WHERE l_.domain_id = d.id AND us_.user_id = %(sc_user)s)")
+        args["sc_user"] = int(sc["user"])
+    if sc.get("sources"):
+        conds.append("EXISTS (SELECT 1 FROM links l_ WHERE l_.domain_id = d.id AND l_.source_id = ANY(%(sc_src)s))")
+        args["sc_src"] = [int(x) for x in sc["sources"]]
+    if sc.get("geo"):
+        conds.append("EXISTS (SELECT 1 FROM links l_ JOIN sources s_ ON s_.id = l_.source_id "
+                     "WHERE l_.domain_id = d.id AND string_to_array(s_.geo, ',') && %(sc_geo)s::text[])")
+        args["sc_geo"] = list(sc["geo"])
+    if sc.get("kind") == "names":
+        conds.append("d.name = ANY(%(sc_names)s)")
+        args["sc_names"] = list(sc.get("names") or [])
+    return (" AND ".join(conds) or "TRUE"), args
+
+
+def stage_skip(ctx: RunCtx, s: dict) -> None:
+    """Великі сайти (свій список + Tranco) не перевіряємо. Tranco оновлюється раз на 30 днів — у прогоні,
+    який запустив користувач (без фонових автозавантажень)."""
+    from drophunter import skiplist
+    st: dict = {}
+    try:
+        if skiplist.tranco_stale(ctx.conn, s):
+            st["tranco"] = skiplist.refresh_tranco(ctx.conn, s).get("count")
+    except Exception as e:  # noqa: BLE001 — без свіжого Tranco прогін іде далі зі старим / власним списком
+        log.warning("tranco refresh failed: %s", e)
+        st["tranco_error"] = f"{type(e).__name__}: {e}"[:200]
+    st.update(skiplist.apply(ctx.conn, s))
+    ctx.stage("skip", status="done", **st)
+
+
 def run_pipeline(run_id: int) -> None:
     with pg_connect() as conn:
         conn.autocommit = True
@@ -78,6 +115,8 @@ def run_pipeline(run_id: int) -> None:
         try:
             only_pf, only_av = ctx.params.get("only_prefilter"), ctx.params.get("only_avail")
             if ctx.params.get("phase") != "ahrefs":   # після підтвердження Ahrefs — одразу до нього
+                if not only_pf:
+                    stage_skip(ctx, s)
                 if not only_pf and not only_av:
                     stage_dns(ctx, s)
                 if not only_av:
@@ -86,16 +125,17 @@ def run_pipeline(run_id: int) -> None:
                     ctx.stage("prefilter", status="done", **run_prefilter(conn, s))
                 if not only_pf:
                     stage_availability(ctx)
+            sc = scope_sql(ctx.params)
             if not only_pf:
                 scoring.rescore(conn, s, run_id=ctx.id)
                 if stage_ahrefs(ctx, s):
-                    ctx.stats["funnel"] = funnel(conn)
+                    ctx.stats["funnel"] = funnel(conn, sc)
                     ctx.stats["stage"] = "ahrefs"
                     ctx.status("confirm")      # чекаємо рішення користувача: витрачати units чи ні
                     return
                 ctx.stage("score", status="done", scored=scoring.rescore(conn, s, run_id=ctx.id))
-            ctx.stats["funnel"] = funnel(conn)
-            ctx.stats["diff"] = run_diff(conn, ctx.id, ctx.started_at)
+            ctx.stats["funnel"] = funnel(conn, sc)
+            ctx.stats["diff"] = run_diff(conn, ctx.id, ctx.started_at, sc)
             ctx.stats["stage"] = "done"
             ctx.status("done")
         except Stopped:
@@ -130,9 +170,10 @@ def make_checker(s: dict) -> dnscheck.DnsChecker:
 
 def stage_dns(ctx: RunCtx, s: dict) -> None:
     conn = ctx.conn
+    sc, sc_args = scope_sql(ctx.params)
     params = {"started": ctx.started_at, "ttl_alive": int(s["dns.ttl_alive_days"]),
-              "ttl_dead": int(s["dns.ttl_dead_days"])}
-    where = _due_sql(bool(ctx.params.get("force_dns")))
+              "ttl_dead": int(s["dns.ttl_dead_days"]), **sc_args}
+    where = f"({_due_sql(bool(ctx.params.get('force_dns')))}) AND {sc}"
     ctx.stage("dns", status="controls")
 
     try:
@@ -149,7 +190,7 @@ def stage_dns(ctx: RunCtx, s: dict) -> None:
     stage_wildcards(ctx, checker, s)
     stage_sources_dns(ctx, checker)
 
-    total = conn.execute(f"SELECT count(*) FROM domains WHERE {where}", params).fetchone()[0]
+    total = conn.execute(f"SELECT count(*) FROM domains d WHERE {where}", params).fetchone()[0]
     st = ctx.stats["stages"]["dns"]
     st.setdefault("done", 0)
     st.setdefault("states", {})
@@ -188,7 +229,7 @@ async def _dns_stream(ctx: RunCtx, checker: dnscheck.DnsChecker, where: str, par
         last_id = 0
         while True:
             rows = conn.execute(
-                f"SELECT id, name FROM domains WHERE {where} AND id > %(last)s ORDER BY id LIMIT {BATCH}",
+                f"SELECT d.id, d.name FROM domains d WHERE {where} AND d.id > %(last)s ORDER BY d.id LIMIT {BATCH}",
                 {**params, "last": last_id}).fetchall()
             if not rows:
                 break
@@ -333,10 +374,11 @@ def stage_availability(ctx: RunCtx) -> None:
 
     conn = ctx.conn
     arules.reload()
-    where = runner.due_sql(bool(ctx.params.get("force_avail")))
+    sc, sc_args = scope_sql(ctx.params)
+    where = f"({runner.due_sql(bool(ctx.params.get('force_avail')))}) AND {sc}"
     rows = [tuple(r) for r in conn.execute(
-        f"SELECT id, name, suffix, dns_state FROM domains WHERE {where} ORDER BY max_dr DESC NULLS LAST, id",
-        {"started": ctx.started_at}).fetchall()]
+        f"SELECT d.id, d.name, d.suffix, d.dns_state FROM domains d WHERE {where} ORDER BY d.max_dr DESC NULLS LAST, d.id",
+        {"started": ctx.started_at, **sc_args}).fetchall()]
     st = ctx.stats.setdefault("stages", {}).setdefault("avail", {})
     prog = runner.Progress(done=st.get("done", 0), states=dict(st.get("states") or {}))
     ctx.stage("avail", status="running", total=len(rows) + prog.done, done=prog.done)
@@ -363,14 +405,15 @@ def stage_ahrefs(ctx: RunCtx, s: dict) -> bool:
         ctx.stage("ahrefs", status="skipped")
         return False
     key = ahrefs_conf.api_key(s)
-    rows = ahrefs_stage.due_rows(conn, s)
+    scope = scope_sql(ctx.params)
+    rows = ahrefs_stage.due_rows(conn, s, scope)
     if not key:
         ctx.stage("ahrefs", status="no_key", due=len(rows))
         return False
     if not rows:
         ctx.stage("ahrefs", status="nothing", due=0)
         return False
-    plan = ahrefs_stage.plan(conn, s, len(rows))
+    plan = ahrefs_stage.plan(conn, s, len(rows), scope)
     auto = float(s["schedule.ahrefs_auto_units"] or 0)
     if decision is None and ctx.params.get("scheduled") and plan["fit"] and 0 < plan["forecast"] <= auto:
         decision = "approve"                       # межа автопідтвердження — задана вами в Налаштуваннях
@@ -400,62 +443,67 @@ def stage_ahrefs(ctx: RunCtx, s: dict) -> bool:
 DIFF_LIMIT = 30
 
 
-def run_diff(conn: psycopg.Connection, run_id: int, started_at: datetime) -> dict:
-    """Що змінилось у цьому прогоні: хто помер, звільнився, потрапив у watchlist, кого перехопили, нові рекомендації."""
-    def lst(sql: str, *args) -> dict:
-        rows = conn.execute(f"SELECT * FROM ({sql}) x ORDER BY x.max_dr DESC NULLS LAST, x.name", args).fetchall()
+def run_diff(conn: psycopg.Connection, run_id: int, started_at: datetime,
+             scope: tuple[str, dict] | None = None) -> dict:
+    """Що змінилось у цьому прогоні: хто помер, звільнився, потрапив у watchlist, кого перехопили, нові рекомендації.
+    scope — лише домени, які брав цей прогін (мої сайти / джерело / ГЕО)."""
+    sc, sc_args = scope or ("TRUE", {})
+    prev = conn.execute("SELECT max(started_at) FROM runs WHERE id < %s AND status = 'done'", (run_id,)).fetchone()[0]
+    base = {**sc_args, "run": run_id, "started": started_at,
+            "prev": prev or datetime(1970, 1, 1, tzinfo=timezone.utc)}
+
+    def lst(sql: str) -> dict:
+        rows = conn.execute(f"SELECT * FROM ({sql}) x ORDER BY x.max_dr DESC NULLS LAST, x.name", base).fetchall()
         return {"n": len(rows), "items": [{"id": r[0], "name": r[1], "dr": float(r[2]) if r[2] is not None else None,
                                            "note": r[3] if len(r) > 3 else None} for r in rows[:DIFF_LIMIT]]}
     ev = """SELECT DISTINCT ON (d.id) d.id, d.name, d.max_dr, {note} FROM domain_events e JOIN domains d ON d.id = e.domain_id
-            WHERE e.run_id = %s AND {cond}"""
-    prev = conn.execute("SELECT max(started_at) FROM runs WHERE id < %s AND status = 'done'", (run_id,)).fetchone()[0]
+            WHERE e.run_id = %(run)s AND {cond} AND """ + sc
     return {
         "since": prev.isoformat() if prev else None,
-        "new_domains": conn.execute("SELECT count(*) FROM domains WHERE created_at >= %s AND created_at < %s",
-                                    (prev or datetime(1970, 1, 1, tzinfo=timezone.utc), started_at)).fetchone()[0],
+        "new_domains": conn.execute(f"""SELECT count(*) FROM domains d WHERE d.created_at >= %(prev)s
+                                        AND d.created_at < %(started)s AND {sc}""", base).fetchone()[0],
         "died": lst(ev.format(note="e.to_state", cond="e.kind='dns' AND e.from_state='ALIVE' "
-                                                     "AND e.to_state IN ('NXDOMAIN','NO_NS','SERVFAIL')"), run_id),
+                                                     "AND e.to_state IN ('NXDOMAIN','NO_NS','SERVFAIL')")),
         "revived": lst(ev.format(note="e.from_state", cond="e.kind='dns' AND e.to_state='ALIVE' "
-                                                         "AND e.from_state IN ('NXDOMAIN','NO_NS','SERVFAIL')"), run_id),
-        "freed": lst("""SELECT d.id, d.name, d.max_dr, d.avail_status FROM domains d
-                        WHERE d.avail_status IN ('AVAILABLE','PREMIUM') AND d.avail_changed_at >= %s""", started_at),
-        "soon": lst("""SELECT d.id, d.name, d.max_dr, to_char(d.avail_expires_at, 'YYYY-MM-DD') FROM domains d
-                       WHERE d.avail_status = 'SOON_FREE' AND d.avail_changed_at >= %s""", started_at),
+                                                         "AND e.from_state IN ('NXDOMAIN','NO_NS','SERVFAIL')")),
+        "freed": lst(f"""SELECT d.id, d.name, d.max_dr, d.avail_status FROM domains d
+                         WHERE d.avail_status IN ('AVAILABLE','PREMIUM') AND d.avail_changed_at >= %(started)s AND {sc}"""),
+        "soon": lst(f"""SELECT d.id, d.name, d.max_dr, to_char(d.avail_expires_at, 'YYYY-MM-DD') FROM domains d
+                        WHERE d.avail_status = 'SOON_FREE' AND d.avail_changed_at >= %(started)s AND {sc}"""),
         "intercepted": lst(ev.format(note="e.from_state", cond="e.kind='availability' AND e.to_state='TAKEN' "
-                                                             "AND e.from_state IN ('AVAILABLE','PREMIUM','SOON_FREE')"),
-                           run_id),
-        "recommended": lst(ev.format(note="(e.details->>'score')", cond="e.kind='score' AND e.to_state='recommended'"),
-                           run_id),
+                                                             "AND e.from_state IN ('AVAILABLE','PREMIUM','SOON_FREE')")),
+        "recommended": lst(ev.format(note="(e.details->>'score')", cond="e.kind='score' AND e.to_state='recommended'")),
     }
 
 
-def funnel(conn: psycopg.Connection) -> list[dict]:
-    q = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
-    return [
-        {"key": "universe", "label": "Всесвіт (усі рядки)", "n": q("SELECT count(*) FROM domains")},
-        {"key": "ok", "label": "Нормальні домени", "n": q("SELECT count(*) FROM domains WHERE norm_status='OK'"),
-         "link": "/domains?status=OK"},
-        {"key": "dns_checked", "label": "Перевірено DNS",
-         "n": q("SELECT count(*) FROM domains WHERE norm_status='OK' AND dns_state IS NOT NULL AND dns_state <> 'ERROR'"),
-         "link": "/domains?dns=checked"},
-        {"key": "dead", "label": "Не працюють (NXDOMAIN / NO_NS / SERVFAIL)",
-         "n": q("SELECT count(*) FROM domains WHERE norm_status='OK' AND dns_state IN ('NXDOMAIN','NO_NS','SERVFAIL')"),
-         "link": "/domains?dns=dead"},
-        {"key": "candidates", "label": "Кандидати на «вільний»", "n": q("SELECT count(*) FROM domains WHERE dns_candidate"),
-         "link": "/domains?dns=candidate"},
-        {"key": "passed", "label": "Пройшли префільтр",
-         "n": q("SELECT count(*) FROM domains WHERE prefilter_state='PASS'"), "link": "/domains?pf=PASS"},
-        {"key": "avail_checked", "label": "Перевірено доступність",
-         "n": q("SELECT count(*) FROM domains WHERE prefilter_state='PASS' AND avail_status IS NOT NULL"),
-         "link": "/domains?pf=PASS&avail=checked"},
-        {"key": "soon_free", "label": "Скоро звільняться (watchlist)",
-         "n": q("SELECT count(*) FROM domains WHERE avail_status='SOON_FREE'"), "link": "/watchlist"},
-        {"key": "available", "label": "Вільні для реєстрації",
-         "n": q("SELECT count(*) FROM domains WHERE avail_status IN ('AVAILABLE','PREMIUM')"),
-         "link": "/domains?avail=free"},
-        {"key": "ahrefs", "label": "З метриками Ahrefs",
-         "n": q("SELECT count(*) FROM domains WHERE avail_status IN ('AVAILABLE','PREMIUM') AND ah_fetched_at IS NOT NULL"),
-         "link": "/results"},
-        {"key": "recommended", "label": "Рекомендовано",
-         "n": q("SELECT count(*) FROM domains WHERE 'recommended' = ANY(badges)"), "link": "/results?badge=recommended"},
-    ]
+FUNNEL = [
+    ("universe", "Всесвіт (усі рядки)", "TRUE", None),
+    ("ok", "Нормальні домени", "d.norm_status='OK'", "/domains?status=OK"),
+    ("skipped", "Пропущено: великі сайти", "d.norm_status='SKIPPED'", "/domains?status=SKIPPED"),
+    ("dns_checked", "Перевірено DNS", "d.norm_status='OK' AND d.dns_state IS NOT NULL AND d.dns_state <> 'ERROR'",
+     "/domains?dns=checked"),
+    ("dead", "Не працюють (NXDOMAIN / NO_NS / SERVFAIL)",
+     "d.norm_status='OK' AND d.dns_state IN ('NXDOMAIN','NO_NS','SERVFAIL')", "/domains?dns=dead"),
+    ("candidates", "Кандидати на «вільний»", "d.dns_candidate", "/domains?dns=candidate"),
+    ("passed", "Пройшли префільтр", "d.prefilter_state='PASS'", "/domains?pf=PASS"),
+    ("avail_checked", "Перевірено доступність", "d.prefilter_state='PASS' AND d.avail_status IS NOT NULL",
+     "/domains?pf=PASS&avail=checked"),
+    ("soon_free", "Скоро звільняться (watchlist)", "d.avail_status='SOON_FREE'", "/watchlist"),
+    ("available", "Вільні для реєстрації", "d.avail_status IN ('AVAILABLE','PREMIUM')", "/domains?avail=free"),
+    ("ahrefs", "З метриками Ahrefs", "d.avail_status IN ('AVAILABLE','PREMIUM') AND d.ah_fetched_at IS NOT NULL",
+     "/results"),
+    ("recommended", "Рекомендовано", "'recommended' = ANY(d.badges)", "/results?badge=recommended"),
+]
+
+
+def funnel(conn: psycopg.Connection, scope: tuple[str, dict] | None = None) -> list[dict]:
+    """Воронка одним запитом. scope — лише домени цього прогону (мої сайти / джерело / ГЕО)."""
+    sc, args = scope or ("TRUE", {})
+    cols = ", ".join(f"count(*) FILTER (WHERE {cond})" for _, _, cond, _ in FUNNEL)
+    vals = conn.execute(f"SELECT {cols} FROM domains d WHERE {sc}", args).fetchone()
+    out = []
+    for (key, label, _, link), n in zip(FUNNEL, vals):
+        if key == "skipped" and not n:
+            continue
+        out.append({"key": key, "label": label, "n": n, **({"link": link} if link else {})})
+    return out

@@ -70,7 +70,8 @@ UPLOAD_STATUS = {
     "imported": ("Імпортовано", "done"),
     "failed": ("Помилка", "err"),
 }
-NORM_STATUS = {"OK": ("Домен", "ok"), "INVALID": ("Не домен", "err"), "EXCLUDED": ("Не продається", "muted")}
+NORM_STATUS = {"OK": ("Домен", "ok"), "INVALID": ("Не домен", "err"), "EXCLUDED": ("Не продається", "muted"),
+               "SKIPPED": ("Пропущено (великий сайт)", "muted")}
 templates.env.globals.update(UPLOAD_STATUS=UPLOAD_STATUS, NORM_STATUS=NORM_STATUS)
 
 RUN_STATUS = {
@@ -99,5 +100,28 @@ DNS_LABELS = {"ALIVE": "Працює (ALIVE)", "NXDOMAIN": "Немає в зон
 DNS_SHORT = {"ALIVE": "Працює", "NXDOMAIN": "Немає в зоні", "NO_NS": "Без NS", "SERVFAIL": "Биті NS",
              "ERROR": "Помилка"}
 templates.env.globals.update(DNS_SHORT=DNS_SHORT)
+
+
+def current_me(request):
+    """Поточний користувач (None на сторінці входу)."""
+    return getattr(request.state, "me", None)
+
+
+templates.env.globals.update(current_me=current_me)
 PF_STATUS = {"PASS": ("Пройшов", "pass"), "FAIL": ("Відсіяно", "err"), "BIN": ("Кошик", "muted")}
 templates.env.globals.update(RUN_STATUS=RUN_STATUS, STAGE_LABELS=STAGE_LABELS, DNS_LABELS=DNS_LABELS, PF_STATUS=PF_STATUS)
+
+
+def geo_fmt(value) -> str:
+    """«IT,PL» → «IT · PL ⚠» (кілька ГЕО — сумнівне)."""
+    from markupsafe import Markup, escape
+    codes = [c for c in (value or "").split(",") if c]
+    if not codes:
+        return "—"
+    if len(codes) == 1:
+        return codes[0]
+    return Markup(f'<span class="geo-mixed" title="Сайт із загальною зоною приходив у пачках різних країн — ГЕО сумнівне. '
+                  f'Змініть вручну, якщо знаєте точно.">{escape(" · ".join(codes))} ⚠</span>')
+
+
+templates.env.filters.update(geo=geo_fmt)

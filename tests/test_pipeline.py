@@ -49,6 +49,9 @@ def world(tmp_path_factory, fake_dns):
         conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True,
                    env={**os.environ, "DATABASE_URL": os.environ["TEST_DATABASE_URL"]})
+    subprocess.run([sys.executable, "-m", "procrastinate", "--app=drophunter.tasks.app", "schema", "--apply"],
+                   check=True, capture_output=True,
+                   env={**os.environ, "DATABASE_URL": os.environ["TEST_DATABASE_URL"]})
     from drophunter.cli import import_path
     d = tmp_path_factory.mktemp("csv")
     common = [("polskatimesi.pl", 0), ("multi-src.pl", 2)]
@@ -98,13 +101,21 @@ class FakeRegistryNet:
         return HttpReply(code, text, headers)
 
     async def whois(self, server, query):
+        if server == "whois.dns.pl":   # підтвердження «вільного» .pl — шаблон реальної відповіді NASK
+            return (f"No information available about domain name {query} in the Registry NASK database.\n\n"
+                    "WHOIS database responses:       https://dns.pl/en/whois\n")
         raise ConnectionError("whois у тестах вимкнено")
 
 
 @pytest.fixture(autouse=True)
 def fake_registries(monkeypatch):
+    from drophunter import skiplist
     from drophunter.availability import runner
     monkeypatch.setattr(runner, "NET_FACTORY", FakeRegistryNet)
+
+    def no_internet(url):
+        raise ConnectionError("Tranco у тестах вимкнено")
+    monkeypatch.setattr(skiplist, "HTTP_GET", no_internet)
     FakeRegistryNet.calls = []
 
 
@@ -160,7 +171,7 @@ def test_full_run(world, monkeypatch):
     assert paused == (True,)                            # пауза пережила б рестарт: вона в БД
     raw = world.execute("""SELECT count(*) FROM avail_checks c JOIN domains d ON d.id=c.domain_id
                            WHERE d.name='example-drop.pl'""").fetchone()[0]
-    assert raw == 1
+    assert raw == 2                                     # RDAP 404 + підтвердження WHOIS NASK
 
 
 def test_second_run_respects_ttl_and_logs_transitions(world):
@@ -376,16 +387,183 @@ def test_schedule_tick_starts_once_a_day_and_expires_confirm(world):
     world.execute("UPDATE runs SET status='done' WHERE id=%s", (rid2,))
 
 
+def _user(conn, name, role="member", sources=()):
+    from drophunter.auth import hash_password
+    uid = conn.execute("""INSERT INTO users (username, password_hash, role) VALUES (%s, %s, %s)
+                          ON CONFLICT (username) DO UPDATE SET role = EXCLUDED.role RETURNING id""",
+                       (name, hash_password("test-pass-123"), role)).fetchone()[0]
+    for src in sources:
+        conn.execute("""INSERT INTO user_sources (user_id, source_id) SELECT %s, id FROM sources WHERE domain=%s
+                        ON CONFLICT DO NOTHING""", (uid, src))
+    return uid
+
+
 def test_reminders(world):
     from drophunter import reminders
     from drophunter.db import SessionLocal
-    world.execute("""UPDATE domains SET user_status='later', user_status_at=now() - interval '30 days'
-                     WHERE name='example-drop.pl'""")
+    from drophunter.team import Me
+    uid = _user(world, "rem-user", sources=["a.pl"])
+    did = world.execute("SELECT id FROM domains WHERE name='example-drop.pl'").fetchone()[0]
+    world.execute("""INSERT INTO user_domains (user_id, domain_id, status, status_at)
+                     VALUES (%s, %s, 'later', now() - interval '30 days')""", (uid, did))
     try:
         with SessionLocal() as db:
-            rem = reminders.build(db)
+            rem = reminders.build(db, Me(uid, "rem-user"))
+            other = reminders.build(db, Me(_user(world, "rem-other"), "rem-other"))
         texts = " | ".join(r["text"] for r in rem)
         assert "відкладених" in texts and "Розклад" not in texts   # прогони — лише за запитом, не нагадуємо
         assert [r["level"] for r in rem] == sorted([r["level"] for r in rem], key=reminders.ORDER.get)
+        assert "відкладених" not in " | ".join(r["text"] for r in other)   # статуси — особисті
     finally:
-        world.execute("UPDATE domains SET user_status=NULL, user_status_at=NULL WHERE name='example-drop.pl'")
+        world.execute("DELETE FROM user_domains WHERE user_id=%s", (uid,))
+
+
+# ---------- команда, вибірковий прогін, великі сайти ----------
+
+def test_visibility_and_personal_statuses(world):
+    from drophunter.db import SessionLocal
+    from drophunter.team import Me, params, vis
+    from drophunter.web.results import set_user_status
+    alice = Me(_user(world, "alice", sources=["a.pl"]), "alice")
+    bob = Me(_user(world, "bob", sources=["b.pl"]), "bob")
+    admin_team = Me(_user(world, "boss", role="admin"), "boss", role="admin", team=True)
+    seen = lambda me: {r[0] for r in world.execute(  # noqa: E731
+        f"SELECT d.name FROM domains d WHERE {vis(me, pg=True)}", {"uid": me.id})}
+    assert "example-drop.pl" in seen(alice) and "example-drop.pl" not in seen(bob)
+    assert "multi-src.pl" in seen(bob) and "polskatimesi.pl" in seen(bob)
+    assert seen(admin_team) >= seen(alice) | seen(bob)
+    did = world.execute("SELECT id FROM domains WHERE name='example-drop.pl'").fetchone()[0]
+    with SessionLocal() as db:
+        set_user_status(db, bob, [did], "bought")             # не бачить — нічого не змінюється
+        set_user_status(db, alice, [did], "bought", "для проєкту X")
+        set_user_status(db, alice, [did], "bought")           # note=None → нотатку не стирає
+    rows = world.execute("SELECT user_id, status, note FROM user_domains WHERE domain_id=%s", (did,)).fetchall()
+    assert rows == [(alice.id, "bought", "для проєкту X")]
+    ev = world.execute("SELECT user_id, to_state FROM domain_events WHERE domain_id=%s AND kind='user'",
+                       (did,)).fetchall()
+    assert ev == [(alice.id, "bought")]
+    from drophunter.team import TEAM_STATUS
+    from sqlalchemy import text
+    with SessionLocal() as db:
+        team = db.execute(text(f"SELECT {TEAM_STATUS} FROM domains d WHERE d.id=:i"),
+                          {**params(admin_team), "i": did}).scalar()
+    assert team == "alice: купив"
+    world.execute("DELETE FROM user_domains WHERE domain_id=%s", (did,))
+
+
+def test_scoped_run_checks_only_chosen_domains(world):
+    from drophunter.pipeline.run import run_pipeline, scope_sql
+    bob = _user(world, "bob", sources=["b.pl"])
+    assert scope_sql({}) == ("TRUE", {})
+    for scope, expect in (
+        ({"kind": "all", "user": bob}, {"multi-src.pl"}),
+        ({"kind": "names", "names": ["example-drop.pl"]}, {"example-drop.pl"}),
+        ({"kind": "geo", "geo": ["XX"]}, set()),
+    ):
+        world.execute("UPDATE service_state SET open_until = NULL, failures = 0")
+        FakeRegistryNet.calls = []
+        rid = world.execute("""INSERT INTO runs (kind, status, params, stats) VALUES ('pipeline','queued', %s, '{}')
+                               RETURNING id""", (psycopg_json({"only_avail": True, "force_avail": True,
+                                                               "scope": scope}),)).fetchone()[0]
+        run_pipeline(rid)
+        status, funnel = world.execute("SELECT status, stats->'funnel' FROM runs WHERE id=%s", (rid,)).fetchone()
+        assert status == "done", status
+        checked = {u.rsplit("/", 1)[-1] for u in FakeRegistryNet.calls}
+        assert checked == expect, (scope, checked)
+        universe = {f["key"]: f["n"] for f in funnel}["universe"]
+        total = world.execute("SELECT count(*) FROM domains").fetchone()[0]
+        assert universe < total                                    # воронка — лише в межах вибору
+
+
+def psycopg_json(v):
+    from psycopg.types.json import Jsonb
+    return Jsonb(v)
+
+
+def test_skiplist_marks_and_restores(world):
+    import io
+    import zipfile
+
+    from drophunter import skiplist
+    assert skiplist.parse(["google.*", "x.com", "*.gov.pl", "# коментар", "bad rule!"]) == (
+        ["x.com"], ["google"], ["gov.pl"], ["bad rule!"])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("top-1m.csv", "1,google.com\n2,youtube.com\n3,alive-site.pl\n")
+    assert skiplist.parse_tranco(buf.getvalue(), 2) == [("google.com", 1), ("youtube.com", 2)]
+
+    world.execute("INSERT INTO popular_domains (name, rank) VALUES ('alive-site.pl', 3) ON CONFLICT DO NOTHING")
+    s = {"skip.list": ["dropped.*", "nons-drop.pl"], "skip.tranco_top": 10}
+    res = skiplist.apply(world, s)
+    st = dict(world.execute("""SELECT name, norm_status FROM domains
+                               WHERE name IN ('dropped.de','nons-drop.pl','alive-site.pl','example-drop.pl')""").fetchall())
+    assert st == {"dropped.de": "SKIPPED", "nons-drop.pl": "SKIPPED", "alive-site.pl": "SKIPPED",
+                  "example-drop.pl": "OK"} and res["skipped"] == 3
+    why = world.execute("SELECT norm_reason FROM domains WHERE name='alive-site.pl'").fetchone()[0]
+    assert "Tranco #3" in why
+    res = skiplist.apply(world, {"skip.list": [], "skip.tranco_top": 2})   # правила прибрали → домени повертаються
+    assert res["restored"] == 3 and res["total"] == 0
+    world.execute("DELETE FROM popular_domains")
+
+
+def test_web_pages_for_admin_and_member(world):
+    from fastapi.testclient import TestClient
+
+    from drophunter.web.app import app
+    _user(world, "alice", sources=["a.pl"])
+    _user(world, "boss", role="admin")
+    with TestClient(app) as c:
+        assert c.get("/", follow_redirects=False).status_code == 303          # без входу — на /login
+        for who, admin in (("boss", True), ("alice", False)):
+            c.cookies.clear()
+            r = c.post("/login", data={"username": who, "password": "test-pass-123"}, follow_redirects=False)
+            assert r.status_code == 303, r.text[:300]
+            for url in ("/", "/uploads", "/runs", "/domains", "/domains?status=SKIPPED", "/watchlist",
+                        "/results", "/results?tab=mine", "/results.csv", "/sources", "/account", "/reminders/count"):
+                r = c.get(url)
+                assert r.status_code == 200, (who, url, r.text[:500])
+            for url in ("/settings", "/settings/spam", "/team"):
+                assert c.get(url).status_code == (200 if admin else 403), (who, url)
+            did = world.execute("SELECT id FROM domains WHERE name='example-drop.pl'").fetchone()[0]
+            if admin:   # адмін без власних сайтів: у «Мої сайти» домену не бачить, в «Уся команда» — бачить
+                assert c.get(f"/domains/{did}").status_code == 404
+                c.post("/team/view", data={"all": "on", "back": "/"})
+                assert c.get(f"/domains/{did}").status_code == 200
+                assert "Уся команда" in c.get("/").text
+            else:
+                assert c.get(f"/domains/{did}").status_code == 200
+        only_b = world.execute("""INSERT INTO domains (name, suffix, tld, norm_status) VALUES ('only-b.pl', 'pl', 'pl', 'OK')
+                                  ON CONFLICT (name) DO UPDATE SET norm_status = 'OK' RETURNING id""").fetchone()
+        world.execute("""INSERT INTO links (source_id, domain_id) SELECT id, %s FROM sources WHERE domain = 'b.pl'
+                         ON CONFLICT DO NOTHING""", (only_b[0],))
+        assert c.get(f"/domains/{only_b[0]}").status_code == 404     # чужі сайти учаснику не видно
+        r = c.post("/runs", data={"scope": "names", "names": "example-drop.pl"}, follow_redirects=False)
+        assert r.status_code in (303, 409)
+
+
+def test_geo_rules():
+    from drophunter import geo
+    assert geo.from_zone("news.de") == "DE" and geo.from_zone("x.com.pl") == "PL" and geo.from_zone("site.com") is None
+    assert geo.from_zone("site.io") is None and geo.from_zone("bbc.co.uk") == "GB"
+    assert geo.clean("pl, it") == "IT,PL" and geo.clean("PL") == "PL" and geo.clean("p!") is None and geo.clean("") is None
+    # зона головна: німецький сайт у польській пачці — DE
+    assert geo.for_source("zeitung.de", "PL", None) == "DE"
+    assert geo.for_source("zeitung.de", "PL", "PL") == "DE"
+    # загальна зона: ГЕО пачки, а різні пачки → кілька ГЕО
+    assert geo.for_source("news.com", "PL", None) == "PL"
+    assert geo.for_source("news.com", "IT", "PL") == "IT,PL" and geo.is_mixed("IT,PL")
+    assert geo.for_source("news.com", "PL", "PL") == "PL"
+
+
+def test_prefilter_allows_zones_of_every_geo(world):
+    from drophunter.pipeline.prefilter import zone_allowed
+    from drophunter.settings_store import DEFAULTS
+    s = {**DEFAULTS, "prefilter.zones_geo_cc": True}
+    assert zone_allowed("it", ["IT", "PL"], s) and zone_allowed("pl", ["IT", "PL"], s)
+    world.execute("UPDATE sources SET geo='IT,PL' WHERE domain='d.pl'")
+    try:
+        from drophunter.pipeline.prefilter import CANDIDATES_SQL
+        rows = world.execute(CANDIDATES_SQL.replace("AND d.dns_candidate", "") + " HAVING d.name='multi-src.pl'").fetchall()
+        assert rows and set(rows[0][6]) >= {"IT", "PL"}
+    finally:
+        world.execute("UPDATE sources SET geo='PL' WHERE domain='d.pl'")

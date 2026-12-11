@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Команда{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h2>Команда</h2>
+    <p>Кожен бачить лише домени зі своїх сайтів-джерел (тих, вигрузки яких сам завантажив) і має власні статуси.
+      Перевірки спільні: якщо у двох людей той самий домен, реєстр питаємо один раз.
+      Хто з колег уже взяв домен «В роботу» чи «Купив» — видно в «Результатах», щоб не купити двічі.</p></div>
+</div>
+{% if msg %}<p class="msg {{ msg[0] }}">{{ msg[1] }}</p>{% endif %}
+
+<div class="table-wrap">
+<table class="compact">
+  <thead><tr><th>Логін</th><th>Ім'я</th><th>Роль</th><th class="r">Сайтів</th><th class="r">Файлів</th>
+    <th class="r">Куплено</th><th>Останній вхід</th><th>Дії</th></tr></thead>
+  <tbody>
+  {% for u in users %}
+    <tr class="{{ 'muted' if not u.active }}">
+      <td><b>{{ u.username }}</b>{% if not u.active %} <span class="badge">вимкнено</span>{% endif %}</td>
+      <td>{{ u.display_name or '—' }}</td>
+      <td>
+        <form method="post" action="/team/{{ u.id }}" class="inline">
+          <input type="hidden" name="action" value="role">
+          <select name="role" onchange="this.form.submit()" aria-label="Роль {{ u.username }}" {% if u.id == current_me(request).id %}disabled{% endif %}>
+            {% for k, l in ROLES.items() %}<option value="{{ k }}" {% if u.role == k %}selected{% endif %}>{{ l }}</option>{% endfor %}
+          </select></form></td>
+      <td class="r">{{ u.sources|num }}</td><td class="r">{{ u.uploads|num }}</td><td class="r">{{ u.bought|num }}</td>
+      <td>{{ u.last_login_at|dt }}</td>
+      <td class="actions">
+        <details class="inline-details"><summary class="button ghost small">Новий пароль</summary>
+          <form method="post" action="/team/{{ u.id }}" class="row-form">
+            <input type="hidden" name="action" value="password">
+            <input type="password" name="password" minlength="{{ MIN_PASSWORD }}" required autocomplete="new-password"
+                   placeholder="щонайменше {{ MIN_PASSWORD }} символів" aria-label="Новий пароль для {{ u.username }}">
+            <button class="small">Зберегти</button></form></details>
+        {% if u.id != current_me(request).id %}
+          <form method="post" action="/team/{{ u.id }}" class="inline">
+            {% if u.active %}<input type="hidden" name="action" value="deactivate"><button class="small ghost danger">Вимкнути</button>
+            {% else %}<input type="hidden" name="action" value="activate"><button class="small ghost">Увімкнути</button>{% endif %}
+          </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<article class="panel" style="max-width:40rem">
+  <h3>Додати колегу</h3>
+  <form method="post" action="/team/add" class="grid-2col">
+    <label>Логін <input name="username" required pattern="[A-Za-z0-9._-]{2,64}" autocomplete="off" placeholder="напр. ivan"></label>
+    <label>Ім'я (необов'язково) <input name="display_name" maxlength="64" placeholder="Іван"></label>
+    <label>Тимчасовий пароль <input type="password" name="password" required minlength="{{ MIN_PASSWORD }}" autocomplete="new-password"></label>
+    <label>Роль <select name="role">{% for k, l in ROLES.items() %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></label>
+    <div><button>Додати</button></div>
+  </form>
+  <p class="muted"><small>Адміністратор бачить усіх, налаштування, спам-словник і цю сторінку. Учасник — лише свої сайти й домени.
+    Вимкнений користувач не може увійти, але його сайти й статуси зберігаються.</small></p>
+</article>
+{% endblock %}

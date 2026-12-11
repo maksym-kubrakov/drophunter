@@ -12,6 +12,7 @@
   <script src="/static/app.js" defer></script>
 </head>
 <body>
+{% set me = current_me(request) %}
 <div class="shell">
   <aside class="sidebar">
     <a href="/" class="logo"><span class="logo-mark">D</span>DropHunter</a>
@@ -32,13 +33,27 @@
     <nav class="nav-group">
       <div class="nav-title">Довідники</div>
       <a class="nav-link" href="/sources" {% if nav == 'sources' %}aria-current="page"{% endif %}><span class="nav-ico">⌂</span>Джерела</a>
+      {% if me and me.is_admin %}
       <a class="nav-link" href="/settings/spam" {% if nav == 'spam' %}aria-current="page"{% endif %}><span class="nav-ico">⊘</span>Спам-словник</a>
       <a class="nav-link" href="/settings" {% if nav == 'settings' %}aria-current="page"{% endif %}><span class="nav-ico">⚙</span>Налаштування</a>
+      <a class="nav-link" href="/team" {% if nav == 'team' %}aria-current="page"{% endif %}><span class="nav-ico">👥</span>Команда</a>
+      {% endif %}
     </nav>
 
     <div id="run-indicator" class="run-indicator" hx-get="/runs/indicator" hx-trigger="load, every 4s" hx-swap="innerHTML"></div>
 
     <div class="sidebar-foot">
+      {% if me %}
+        {% if me.is_admin %}
+        <form method="post" action="/team/view" class="view-switch" title="Що показувати: домени лише з ваших сайтів чи з сайтів усієї команди">
+          <input type="hidden" name="back" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+          <input type="hidden" name="all" value="{{ '' if me.team else 'on' }}">
+          <button class="seg {{ 'on' if not me.team }}" {% if not me.team %}disabled{% endif %}>Мої сайти</button>
+          <button class="seg {{ 'on' if me.team }}" {% if me.team %}disabled{% endif %}>Уся команда</button>
+        </form>
+        {% endif %}
+        <a class="nav-link" href="/account" {% if nav == 'account' %}aria-current="page"{% endif %}><span class="nav-ico">☺</span>{{ me.name }}</a>
+      {% endif %}
       <form method="post" action="/logout"><button class="nav-link"><span class="nav-ico">⇥</span>Вийти</button></form>
     </div>
   </aside>

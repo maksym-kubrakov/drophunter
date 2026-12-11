@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Мій акаунт{% endblock %}
+{% block content %}
+<div class="page-head"><div><h2>Мій акаунт</h2><p>Логін: <b>{{ u.username }}</b> · роль: {{ 'адміністратор' if u.role == 'admin' else 'учасник' }}</p></div></div>
+{% if msg %}<p class="msg {{ msg[0] }}">{{ msg[1] }}</p>{% endif %}
+<article class="panel" style="max-width:32rem">
+  <form method="post" action="/account">
+    <label>Ім'я, яке бачать колеги <input name="display_name" value="{{ u.display_name or '' }}" maxlength="64"></label>
+    <fieldset><legend>Змінити пароль <small class="muted">(залиште порожнім, щоб не змінювати)</small></legend>
+      <label>Поточний пароль <input type="password" name="current" autocomplete="current-password"></label>
+      <label>Новий пароль <input type="password" name="new" minlength="{{ MIN_PASSWORD }}" autocomplete="new-password"></label>
+    </fieldset>
+    <button>Зберегти</button>
+  </form>
+</article>
+{% endblock %}
