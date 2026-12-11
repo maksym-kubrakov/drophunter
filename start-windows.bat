@@ -6,8 +6,10 @@ where docker >nul 2>nul || (echo Docker не знайдено. Встанові�
 docker info >nul 2>nul || (echo Docker Desktop не запущений. Запустіть його, дочекайтесь зеленого статусу і спробуйте ще раз. & pause & exit /b 1)
 if exist .env goto haveenv
 echo Створюю .env з випадковими паролями...
-powershell -NoProfile -Command "$r={-join ((48..57)+(97..122) | Get-Random -Count 24 | %%{[char]$_})}; (Get-Content .env.example -Encoding UTF8) -replace '^POSTGRES_PASSWORD=.*',('POSTGRES_PASSWORD='+(& $r)) -replace '^SECRET_KEY=.*',('SECRET_KEY='+(& $r)+(& $r)) -replace '^ADMIN_PASSWORD=.*',('ADMIN_PASSWORD='+(& $r).Substring(0,12)) | Set-Content .env -Encoding UTF8"
+powershell -NoProfile -Command "$r={-join ((48..57)+(97..122) | Get-Random -Count 24 | %%{[char]$_})}; (Get-Content .env.example -Encoding UTF8) -replace '^POSTGRES_PASSWORD=.*',('POSTGRES_PASSWORD='+(& $r)) -replace '^SECRET_KEY=.*',('SECRET_KEY='+(& $r)+(& $r)) -replace '^ADMIN_PASSWORD=.*',('ADMIN_PASSWORD='+(& $r).Substring(0,12)) -replace '^DNS_UPSTREAM=.*','DNS_UPSTREAM=tls' | Set-Content .env -Encoding UTF8"
 :haveenv
+rem Docker Desktop не витримує власної DNS-рекурсії (тисячі UDP-з'єднань) - DNS-over-TLS
+findstr /b "DNS_UPSTREAM=" .env >nul || (echo.& echo DNS_UPSTREAM=tls)>>.env
 if not exist data mkdir data
 if not exist backups mkdir backups
 docker compose up -d --build || (echo Помилка запуску. Якщо «port is already allocated» — поставте в .env HTTP_PORT=8080 і запустіть ще раз. & pause & exit /b 1)

@@ -47,6 +47,8 @@ services:
 
   unbound:
     build: docker/unbound
+    environment:
+      DNS_UPSTREAM: ${DNS_UPSTREAM:-recursive}
     restart: unless-stopped
     logging: *logging
 

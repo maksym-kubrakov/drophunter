@@ -139,22 +139,66 @@ def stage_dns(ctx: RunCtx, s: dict) -> None:
     st.setdefault("states", {})
     st["total"] = total + st["done"]
     ctx.stage("dns", status="running")
-    last_id = 0
-    while True:
-        ctx.check_stop()
-        rows = conn.execute(
-            f"SELECT id, name FROM domains WHERE {where} AND id > %(last)s ORDER BY id LIMIT {BATCH}",
-            {**params, "last": last_id}).fetchall()
-        if not rows:
-            break
-        last_id = rows[-1][0]
-        results = dnscheck.run_async(checker.check_many([r[1] for r in rows]))
-        write_dns(conn, ctx.id, [(i, results[n]) for i, n in rows])
-        for r in results.values():
-            st["states"][r.state] = st["states"].get(r.state, 0) + 1
-        st["done"] += len(rows)
-        ctx.save()
+    dnscheck.run_async(_dns_stream(ctx, checker, where, params, st))
     ctx.stage("dns", status="done")
+
+
+async def _dns_stream(ctx: RunCtx, checker: dnscheck.DnsChecker, where: str, params: dict, st: dict) -> None:
+    """Безперервний потік: щойно один запит завершився — стартує наступний.
+
+    Раніше домени йшли пачками по BATCH і кожна пачка чекала найповільнішого (биті NS — до ~12 с),
+    тож резолвер більшість часу простоював. Тепер результати пишуться в БД раз на ~1 с; зупинка перевіряється при кожному записі. Незаписані (в польоті) при зупинці
+    просто перевіряться при продовженні.
+    """
+    import asyncio
+
+    conn = ctx.conn
+    n_workers = max(1, checker.concurrency)
+    queue: asyncio.Queue = asyncio.Queue(maxsize=n_workers * 4)
+    buf: list[tuple[int, dnscheck.DnsResult]] = []
+
+    def flush() -> None:
+        if not buf:
+            return
+        items = buf[:]
+        buf.clear()
+        write_dns(conn, ctx.id, items)
+        for _, r in items:
+            st["states"][r.state] = st["states"].get(r.state, 0) + 1
+        st["done"] += len(items)
+        ctx.save()
+
+    async def producer() -> None:
+        last_id = 0
+        while True:
+            rows = conn.execute(
+                f"SELECT id, name FROM domains WHERE {where} AND id > %(last)s ORDER BY id LIMIT {BATCH}",
+                {**params, "last": last_id}).fetchall()
+            if not rows:
+                break
+            last_id = rows[-1][0]
+            for row in rows:
+                await queue.put(row)
+        for _ in range(n_workers):
+            await queue.put(None)
+
+    async def worker() -> None:
+        while (item := await queue.get()) is not None:
+            buf.append((item[0], await checker.check(item[1])))
+
+    tasks = [asyncio.create_task(producer())] + [asyncio.create_task(worker()) for _ in range(n_workers)]
+    everything = asyncio.gather(*tasks)
+    try:
+        while not everything.done():
+            await asyncio.wait({everything}, timeout=1.0)
+            flush()
+            ctx.check_stop()
+        everything.result()  # прокинути помилку producer/worker, якщо була
+    except BaseException:
+        everything.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        flush()  # зберегти вже отримані результати
+        raise
 
 
 def write_dns(conn: psycopg.Connection, run_id: int, items: list[tuple[int, dnscheck.DnsResult]]) -> None:

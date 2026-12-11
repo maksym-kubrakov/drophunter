@@ -8,8 +8,10 @@ if [ ! -f .env ]; then
   echo "Створюю .env з випадковими паролями..."
   r() { LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c "$1"; }
   sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(r 24)/" -e "s/^SECRET_KEY=.*/SECRET_KEY=$(r 48)/" \
-      -e "s/^ADMIN_PASSWORD=.*/ADMIN_PASSWORD=$(r 12)/" .env.example > .env
+      -e "s/^ADMIN_PASSWORD=.*/ADMIN_PASSWORD=$(r 12)/" -e "s/^DNS_UPSTREAM=.*/DNS_UPSTREAM=tls/" .env.example > .env
 fi
+# Docker Desktop не витримує власної DNS-рекурсії (тисячі UDP-з'єднань) → DNS-over-TLS
+grep -q '^DNS_UPSTREAM=' .env || printf '\n# Docker Desktop: DNS через DNS-over-TLS (див. .env.example)\nDNS_UPSTREAM=tls\n' >> .env
 mkdir -p data backups
 docker compose up -d --build || { echo "Помилка. Якщо «port is already allocated» — поставте в .env HTTP_PORT=8080 і запустіть ще раз."; read -r; exit 1; }
 PORT=$(grep '^HTTP_PORT=' .env | cut -d= -f2); PORT=${PORT:-80}
