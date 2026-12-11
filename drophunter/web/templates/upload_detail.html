@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Файл №{{ u.id }}{% endblock %}
+{% block content %}
+<p><a href="/uploads">← Завантаження</a></p>
+<h2>{{ u.filename }}</h2>
+<p><span class="badge {{ UPLOAD_STATUS[u.status][1] }}">{{ UPLOAD_STATUS[u.status][0] }}</span>
+  {% if u.error %}<span class="err-text">{{ u.error }}</span>{% endif %}
+  {% if u.status == 'analyzing' or u.status == 'importing' %}<span class="muted">— оновіть сторінку за кілька секунд</span>{% endif %}</p>
+
+<div class="grid2">
+<section>
+  <h3>Джерело</h3>
+  {% if u.status == 'imported' %}
+    <p>Сайт-джерело: <b><a href="/domains?source_id={{ u.source_id }}">{{ u.source_domain }}</a></b> · гео: <b>{{ u.geo or '—' }}</b>
+      · дата експорту: <b>{{ u.export_at|dt }}</b> · імпортовано: {{ u.imported_at|dt }}</p>
+  {% else %}
+    <form method="post" action="/uploads/{{ u.id }}/meta" class="row">
+      <label>Сайт-джерело <input name="source_domain" value="{{ u.source_domain or '' }}" placeholder="example.pl" required></label>
+      <label>Гео <input name="geo" value="{{ u.geo or '' }}" placeholder="PL" size="6"></label>
+      <button type="submit" class="secondary">Зберегти</button>
+    </form>
+    <p class="muted"><small>Дата експорту з імені файлу: {{ u.export_at|dt }}{% if u.export_mode %} · режим: {{ u.export_mode }}{% endif %}.
+      Гео — довільний код (PL, RO, ES, …); якщо джерело вже є в базі, береться його гео.</small></p>
+    {% if u.status == 'ready' %}
+      <form method="post" action="/uploads/{{ u.id }}/import"><button {% if not u.source_domain %}disabled{% endif %}>Імпортувати у всесвіт</button></form>
+    {% endif %}
+    {% if u.status in ('ready', 'failed') %}
+      <form method="post" action="/uploads/{{ u.id }}/reanalyze"><button class="secondary outline small">Проаналізувати ще раз</button></form>
+    {% endif %}
+  {% endif %}
+
+  {% if s %}
+  <h3>Підсумок</h3>
+  <table class="compact kv">
+    <tr><th>Кодування / роздільник</th><td>{{ s.encoding }} / {{ s.delimiter }}</td></tr>
+    <tr><th>Рядків у файлі</th><td>{{ s.rows_total|num }}{% if s.bad_lines %} <span class="warn-text">(з них {{ s.bad_lines }} з помилками в числах)</span>{% endif %}</td></tr>
+    <tr><th>Унікальних доменів</th><td>{{ s.domains_unique|num }}</td></tr>
+    <tr><th>— нормальних доменів</th><td>{{ s.domains_ok|num }}</td></tr>
+    <tr><th>— не продаються (держ., платформи)</th><td>{{ s.domains_excluded|num }}</td></tr>
+    <tr><th>— не домени (сміття)</th><td>{{ s.domains_invalid|num }}</td></tr>
+    {% if u.status == 'imported' %}
+      <tr><th>Додано нових у всесвіт</th><td><b>{{ s.imported_new_domains|num }}</b></td></tr>
+    {% else %}
+      <tr><th>Нових для всесвіту</th><td><b>{{ s.domains_new|num }}</b> (з них нормальних доменів {{ s.domains_new_ok|num }})</td></tr>
+    {% endif %}
+    <tr><th>Знайдені колонки</th><td><small>{{ s.columns_found|join(', ') }}</small></td></tr>
+  </table>
+  <h3>DR з CSV (нормальні домени)</h3>
+  <table class="compact kv">
+    {% for b in ['0', '1-9', '10-29', '30-49', '50+'] %}<tr><th>DR {{ b }}</th><td>{{ s.dr_buckets.get(b, 0)|num }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+</section>
+<section>
+  {% if s %}
+  <h3>Зони (нормальні домени)</h3>
+  <table class="compact kv">{% for z, c in s.zones_top %}<tr><th>.{{ z }}</th><td>{{ c|num }}</td></tr>{% endfor %}</table>
+  <h3>Чому відсіяно</h3>
+  <table class="compact kv">{% for r, c in s.reasons_top %}<tr><th>{{ r }}</th><td>{{ c|num }}</td></tr>{% endfor %}</table>
+  <details><summary>Приклади відсіяних рядків ({{ s.invalid_sample|length }})</summary>
+    <table class="compact">{% for n, r in s.invalid_sample %}<tr><td><code>{{ n }}</code></td><td>{{ r }}</td></tr>{% endfor %}</table>
+  </details>
+  {% if s.bad_lines_sample %}
+  <details><summary>Рядки з помилками</summary>
+    <table class="compact">{% for ln, r in s.bad_lines_sample %}<tr><td>рядок {{ ln }}</td><td>{{ r }}</td></tr>{% endfor %}</table>
+  </details>
+  {% endif %}
+  {% endif %}
+</section>
+</div>
+{% endblock %}

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="uk" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}DropHunter{% endblock %} · DropHunter</title>
+  <link rel="stylesheet" href="/static/vendor/pico.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/vendor/htmx.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <nav class="container-fluid">
+      <ul><li><a href="/" class="brand">DropHunter</a></li></ul>
+      <ul class="menu">
+        <li><a href="/" {% if nav == 'dash' %}aria-current="page"{% endif %}>Дашборд</a></li>
+        <li><a href="/uploads" {% if nav == 'uploads' %}aria-current="page"{% endif %}>Завантаження</a></li>
+        <li><a href="/sources" {% if nav == 'sources' %}aria-current="page"{% endif %}>Джерела</a></li>
+        <li><a href="/domains" {% if nav == 'domains' %}aria-current="page"{% endif %}>Домени</a></li>
+        <li><span class="soon" title="Етап M2">Прогін</span></li>
+        <li><span class="soon" title="Етап M4">Результати</span></li>
+        <li><span class="soon" title="Етап M3">Watchlist</span></li>
+        <li><span class="soon" title="Етапи M2–M4">Налаштування</span></li>
+        <li><form method="post" action="/logout" class="inline"><button class="link">Вийти</button></form></li>
+      </ul>
+    </nav>
+  </header>
+  <main class="container-fluid">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

@@ -1,0 +1,47 @@
+<div id="uploads-table" hx-get="/uploads/table" hx-swap="outerHTML"
+     hx-trigger="{% if busy %}every 2s, {% endif %}uploads-changed from:body">
+  <div class="table-head">
+    <h3>Файли</h3>
+    {% if ready_count %}
+      <button hx-post="/uploads/import-ready" hx-target="#uploads-table" hx-swap="outerHTML">
+        Імпортувати всі готові ({{ ready_count }})</button>
+    {% endif %}
+  </div>
+  <div class="overflow-auto">
+  <table class="compact">
+    <thead><tr>
+      <th>№</th><th>Файл</th><th>Джерело</th><th>Гео</th><th>Дата експорту</th>
+      <th class="r">Рядків</th><th class="r">Доменів</th><th class="r">Нових у всесвіті</th>
+      <th class="r">Не домени / не продаються</th><th>Статус</th><th></th>
+    </tr></thead>
+    <tbody>
+    {% for u in uploads %}{% set s = u.stats or {} %}
+      <tr>
+        <td>{{ u.id }}</td>
+        <td><a href="/uploads/{{ u.id }}" title="{{ u.filename }}">{{ u.filename|truncate(46) }}</a></td>
+        <td>{% if u.source_domain %}{{ u.source_domain }}{% else %}<span class="err-text">не визначено</span>{% endif %}</td>
+        <td>{{ u.geo or '—' }}</td>
+        <td>{{ u.export_at|dt('%Y-%m-%d') }}</td>
+        <td class="r">{{ s.get('rows_total')|num }}</td>
+        <td class="r">{{ s.get('domains_unique')|num }}</td>
+        <td class="r">{% if u.status == 'imported' %}{{ s.get('imported_new_domains')|num }}{% else %}{{ s.get('domains_new')|num }}{% endif %}</td>
+        <td class="r">{{ s.get('domains_invalid')|num }} / {{ s.get('domains_excluded')|num }}</td>
+        <td><span class="badge {{ UPLOAD_STATUS[u.status][1] }}" {% if u.error %}title="{{ u.error }}"{% endif %}>{{ UPLOAD_STATUS[u.status][0] }}</span></td>
+        <td class="actions">
+          {% if u.status == 'ready' and u.source_domain %}
+            <button class="small" hx-post="/uploads/{{ u.id }}/import" hx-target="#uploads-table" hx-swap="outerHTML">Імпорт</button>
+          {% endif %}
+          {% if u.status in ('ready', 'failed', 'analyzing') %}
+            <button class="small secondary outline" hx-post="/uploads/{{ u.id }}/delete" hx-target="#uploads-table"
+                    hx-swap="outerHTML" hx-confirm="Видалити файл {{ u.filename }}?">✕</button>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="11" class="muted">Поки порожньо.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted"><small>«Нових у всесвіті» — доменів, яких ще немає в базі. Імпорт той самий файл двічі не прийме (перевірка за хешем).</small></p>
+</div>

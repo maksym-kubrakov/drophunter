@@ -1,0 +1,2 @@
+{% for cls, text in messages %}<p class="msg {{ cls }}">{{ text }}</p>{% endfor %}
+{% if not messages %}<p class="msg warn">Файли не вибрано.</p>{% endif %}

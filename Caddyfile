@@ -1,0 +1,10 @@
+# SITE_ADDRESS з .env:
+#   панель.вашдомен.com  → автоматичний HTTPS (Let's Encrypt)
+#   :80                  → лише HTTP (тимчасово, без домену)
+{$SITE_ADDRESS::80} {
+	encode gzip
+	request_body {
+		max_size 500MB
+	}
+	reverse_proxy app:8000
+}

@@ -1,0 +1,163 @@
+"""Модель даних. Колонки для наступних етапів (DNS, availability, Ahrefs, Wayback, скор)
+додаються міграціями відповідних етапів."""
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import (BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, Numeric,
+                        String, Text, func)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def now_col():
+    return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = now_col()
+
+
+class SourceGroup(Base):
+    """Мережа видань (напр. Polska Press) — для детекту «шаблонних» посилань."""
+    __tablename__ = "source_groups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), unique=True)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = now_col()
+
+
+class Source(Base):
+    """Сайт-джерело (новинний/медійний), з якого вивантажено Linked domains."""
+    __tablename__ = "sources"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    domain: Mapped[str] = mapped_column(String(253), unique=True)
+    geo: Mapped[str | None] = mapped_column(String(16), index=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("source_groups.id", ondelete="SET NULL"))
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    notes: Mapped[str | None] = mapped_column(Text)
+    last_export_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = now_col()
+
+    group: Mapped[SourceGroup | None] = relationship()
+
+
+class Upload(Base):
+    """Один завантажений CSV-файл."""
+    __tablename__ = "uploads"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    filename: Mapped[str] = mapped_column(Text)
+    stored_path: Mapped[str] = mapped_column(Text)
+    file_sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    source_domain: Mapped[str | None] = mapped_column(String(253))  # з імені файлу, можна змінити
+    geo: Mapped[str | None] = mapped_column(String(16))
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id", ondelete="SET NULL"), index=True)
+    export_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    export_mode: Mapped[str | None] = mapped_column(String(32))
+    # analyzing → ready → importing → imported ; failed
+    status: Mapped[str] = mapped_column(String(16), default="analyzing", index=True)
+    error: Mapped[str | None] = mapped_column(Text)
+    stats: Mapped[dict | None] = mapped_column(JSONB)  # прев'ю: к-сть рядків, нових доменів, зони ...
+    created_at: Mapped[datetime] = now_col()
+    imported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    source: Mapped[Source | None] = relationship()
+
+
+class Domain(Base):
+    """Всесвіт доменів: все, що колись траплялось у вигрузках (включно зі сміттям)."""
+    __tablename__ = "domains"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(String(300), unique=True)  # punycode
+    unicode_name: Mapped[str | None] = mapped_column(String(300))
+    suffix: Mapped[str | None] = mapped_column(String(64), index=True)  # зона: pl, com.pl, co.uk
+    tld: Mapped[str | None] = mapped_column(String(64), index=True)
+    norm_status: Mapped[str] = mapped_column(String(16), index=True)  # OK / INVALID / EXCLUDED
+    norm_reason: Mapped[str | None] = mapped_column(Text)
+    max_dr: Mapped[float | None] = mapped_column(Numeric(5, 1))  # макс. DR з CSV по всіх джерелах
+    sources_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    first_upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id", ondelete="SET NULL"))
+    # Ручне / майбутнє: статус користувача, нотатки, теги й рекомендації (запуски під бренд, персону ...)
+    user_status: Mapped[str | None] = mapped_column(String(32), index=True)
+    notes: Mapped[str | None] = mapped_column(Text)
+    tags: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    recommendations: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = now_col()
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now(), nullable=False)
+
+
+class Link(Base):
+    """Зв'язок «джерело → домен» з метриками з останньої вигрузки."""
+    __tablename__ = "links"
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), primary_key=True)
+    domain_id: Mapped[int] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), primary_key=True)
+    dr: Mapped[float | None] = mapped_column(Numeric(5, 1))
+    dofollow_ref_domains: Mapped[int | None] = mapped_column(BigInteger)
+    traffic: Mapped[int | None] = mapped_column(BigInteger)
+    linked_pages: Mapped[int | None] = mapped_column(Integer)
+    links_from_target: Mapped[int | None] = mapped_column(Integer)
+    dofollow: Mapped[int | None] = mapped_column(Integer)
+    ahrefs_first_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    hosts: Mapped[list[str] | None] = mapped_column(ARRAY(Text))  # сирі хости, що звелися до домену
+    first_upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id", ondelete="SET NULL"))
+    last_upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id", ondelete="SET NULL"))
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # дата експорту
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (Index("ix_links_domain_id", "domain_id"),)
+
+
+class DomainEvent(Base):
+    """Історія переходів станів (ALIVE→NXDOMAIN, TAKEN→AVAILABLE ...)."""
+    __tablename__ = "domain_events"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    domain_id: Mapped[int] = mapped_column(ForeignKey("domains.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = now_col()
+    kind: Mapped[str] = mapped_column(String(32))  # dns / availability / user / import ...
+    from_state: Mapped[str | None] = mapped_column(String(32))
+    to_state: Mapped[str | None] = mapped_column(String(32))
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
+    details: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class Run(Base):
+    """Прогін воронки (або окремого етапу)."""
+    __tablename__ = "runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    params: Mapped[dict | None] = mapped_column(JSONB)
+    stats: Mapped[dict | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = now_col()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ApiUsage(Base):
+    """Журнал витрат зовнішніх сервісів (Ahrefs units, запити RDAP ...)."""
+    __tablename__ = "api_usage"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    at: Mapped[datetime] = now_col()
+    service: Mapped[str] = mapped_column(String(32), index=True)
+    requests: Mapped[int] = mapped_column(Integer, default=1)
+    units: Mapped[float | None] = mapped_column(Numeric(14, 2))
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
+    details: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict | list | str | int | float | bool | None] = mapped_column(JSONB)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now(), nullable=False)

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ d.unicode_name or d.name }}{% endblock %}
+{% block content %}
+<p><a href="javascript:history.back()">← Назад</a></p>
+<h2>{{ d.unicode_name or d.name }} {% if d.unicode_name %}<small class="muted">{{ d.name }}</small>{% endif %}</h2>
+<p><span class="badge {{ NORM_STATUS[d.norm_status][1] }}">{{ NORM_STATUS[d.norm_status][0] }}</span>
+  {% if d.norm_reason %}{{ d.norm_reason }}{% endif %}
+  · зона: <b>{{ ('.' ~ d.suffix) if d.suffix else '—' }}</b> · макс. DR з CSV: <b>{{ d.max_dr|num }}</b>
+  · джерел: <b>{{ d.sources_count }}</b> · у всесвіті з {{ d.created_at|dt('%Y-%m-%d') }}</p>
+{% if d.norm_status != 'INVALID' %}
+<p>
+  <a href="https://web.archive.org/web/*/{{ d.name }}" target="_blank" rel="noopener noreferrer">Web Archive ↗</a> ·
+  <a href="https://app.ahrefs.com/site-explorer/overview/v2/subdomains/live?target={{ d.name }}" target="_blank" rel="noopener noreferrer">Ahrefs ↗</a>
+</p>
+{% endif %}
+<h3>Звідки лінкують</h3>
+<div class="overflow-auto">
+<table class="compact">
+  <thead><tr><th>Джерело</th><th>Гео</th><th>Мережа</th><th class="r">DR</th><th class="r">Посилань</th><th class="r">Dofollow</th>
+    <th class="r">Сторінок</th><th>Перше посилання (Ahrefs)</th><th>У вигрузках</th><th>Хости</th></tr></thead>
+  <tbody>
+  {% for l in links %}
+    <tr><td><a href="/domains?source_id={{ l.source_id }}">{{ l.source }}</a></td><td>{{ l.geo or '—' }}</td><td>{{ l.group_name or '—' }}</td>
+      <td class="r">{{ l.dr|num }}</td><td class="r">{{ l.links_from_target|num }}</td><td class="r">{{ l.dofollow|num }}</td>
+      <td class="r">{{ l.linked_pages|num }}</td><td>{{ l.ahrefs_first_seen|dt('%Y-%m-%d') }}</td>
+      <td>{{ l.first_seen_at|dt('%Y-%m-%d') }} — {{ l.last_seen_at|dt('%Y-%m-%d') }}</td>
+      <td><small>{{ (l.hosts or [])|join(', ') }}</small></td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="muted">Історія DNS/доступності, метрики Ahrefs, Wayback і нотатки з'являться тут на наступних етапах.</p>
+{% endblock %}

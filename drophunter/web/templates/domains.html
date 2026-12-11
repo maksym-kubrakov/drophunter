@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Домени{% endblock %}
+{% block content %}
+<h2>Всесвіт доменів <small class="muted">— {{ total|num }} знайдено</small></h2>
+<form method="get" class="filters">
+  <input name="q" value="{{ f.q }}" placeholder="Пошук у назві">
+  <select name="status">
+    <option value="OK" {% if f.status == 'OK' %}selected{% endif %}>Нормальні домени</option>
+    <option value="EXCLUDED" {% if f.status == 'EXCLUDED' %}selected{% endif %}>Не продаються</option>
+    <option value="INVALID" {% if f.status == 'INVALID' %}selected{% endif %}>Не домени</option>
+    <option value="all" {% if f.status == 'all' %}selected{% endif %}>Усі</option>
+  </select>
+  <select name="zone"><option value="">Усі зони</option>
+    {% for z, c in zones %}<option value="{{ z }}" {% if f.zone == z %}selected{% endif %}>.{{ z }} ({{ c|num }})</option>{% endfor %}
+  </select>
+  <select name="source_id"><option value="">Усі джерела</option>
+    {% for s in srcs %}<option value="{{ s.id }}" {% if f.source_id == s.id|string %}selected{% endif %}>{{ s.domain }}</option>{% endfor %}
+  </select>
+  <input name="min_dr" value="{{ f.min_dr }}" placeholder="DR від" size="5">
+  <input name="min_sources" value="{{ f.min_sources }}" placeholder="Джерел від" size="5">
+  <select name="sort">
+    <option value="dr" {% if f.sort == 'dr' %}selected{% endif %}>за DR</option>
+    <option value="sources" {% if f.sort == 'sources' %}selected{% endif %}>за к-стю джерел</option>
+    <option value="name" {% if f.sort == 'name' %}selected{% endif %}>за назвою</option>
+    <option value="new" {% if f.sort == 'new' %}selected{% endif %}>нові спочатку</option>
+  </select>
+  <button type="submit">Фільтр</button>
+</form>
+<div class="overflow-auto">
+<table class="compact">
+  <thead><tr><th>Домен</th><th>Зона</th><th>Стан</th><th class="r">Макс. DR (CSV)</th><th class="r">Джерел</th><th>Додано</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td><a href="/domains/{{ r.id }}">{{ r.unicode_name or r.name }}</a>{% if r.unicode_name %} <small class="muted">{{ r.name }}</small>{% endif %}</td>
+      <td>{{ ('.' ~ r.suffix) if r.suffix else '—' }}</td>
+      <td><span class="badge {{ NORM_STATUS[r.norm_status][1] }}" {% if r.norm_reason %}title="{{ r.norm_reason }}"{% endif %}>{{ NORM_STATUS[r.norm_status][0] }}</span>
+        {% if r.norm_reason %}<small class="muted">{{ r.norm_reason }}</small>{% endif %}</td>
+      <td class="r">{{ r.max_dr|num }}</td>
+      <td class="r">{{ r.sources_count }}</td>
+      <td>{{ r.created_at|dt('%Y-%m-%d') }}</td>
+    </tr>
+  {% else %}<tr><td colspan="6" class="muted">Нічого не знайдено.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% if pages > 1 %}
+<nav class="pager">
+  {% set base = '?' ~ (f|urlencode) %}
+  {% if page > 1 %}<a href="{{ base }}&page={{ page - 1 }}">← Назад</a>{% endif %}
+  <span>сторінка {{ page }} з {{ pages }}</span>
+  {% if page < pages %}<a href="{{ base }}&page={{ page + 1 }}">Далі →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

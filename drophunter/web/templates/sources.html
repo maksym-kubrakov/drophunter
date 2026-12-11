@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Джерела{% endblock %}
+{% block content %}
+<h2>Джерела (сайти, з яких вивантажено Linked domains)</h2>
+<p class="muted">Джерела створюються автоматично під час імпорту. Тут можна задати гео, мережу видань (для детекту «шаблонних» посилань із футерів) і вимкнути джерело.</p>
+
+<div class="overflow-auto">
+<table class="compact">
+  <thead><tr><th>Джерело</th><th>Гео</th><th>Мережа видань</th><th>Активне</th><th>Нотатка</th>
+    <th>Остання вигрузка</th><th class="r">Доменів</th><th class="r">Файлів</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rows %}{% set age = days_since(r.last_export_at) %}
+    <tr hx-post="/sources/{{ r.id }}" hx-trigger="change" hx-include="closest tr" hx-target="#saved-{{ r.id }}">
+      <td><a href="/domains?source_id={{ r.id }}">{{ r.domain }}</a></td>
+      <td><input name="geo" value="{{ r.geo or '' }}" size="4" class="tiny"></td>
+      <td><select name="group_id" class="tiny">
+            <option value="">—</option>
+            {% for g in groups %}<option value="{{ g.id }}" {% if g.id == r.group_id %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
+          </select></td>
+      <td><input type="checkbox" name="active" {% if r.active %}checked{% endif %}></td>
+      <td><input name="notes" value="{{ r.notes or '' }}" class="tiny"></td>
+      <td {% if age is none or age > stale_days %}class="warn-text" title="Вигрузка старша за {{ stale_days }} дн. — час оновити"{% endif %}>
+        {{ r.last_export_at|dt('%Y-%m-%d') }} <small>({{ r.last_export_at|ago }})</small></td>
+      <td class="r">{{ r.links|num }}</td>
+      <td class="r">{{ r.uploads|num }}</td>
+      <td id="saved-{{ r.id }}"></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="9" class="muted">Джерел ще немає — <a href="/uploads">завантажте вигрузки</a>.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<div class="grid2">
+<section>
+  <h3>Мережі видань</h3>
+  <p class="muted"><small>Напр. «Polska Press». Якщо домен лінкують лише сайти однієї мережі — це, ймовірно, шаблонне посилання з футера (використовується з етапу M2).</small></p>
+  <ul>
+  {% for g in groups %}
+    <li>{{ g.name }} <small class="muted">({{ group_sizes.get(g.id, 0) }} джерел)</small>
+      <form method="post" action="/sources/groups/{{ g.id }}/delete" class="inline" onsubmit="return confirm('Видалити мережу {{ g.name }}?')">
+        <button class="link">видалити</button></form></li>
+  {% else %}<li class="muted">поки немає</li>{% endfor %}
+  </ul>
+  <form method="post" action="/sources/groups/add" class="row">
+    <input name="name" placeholder="Назва мережі" required>
+    <button type="submit" class="secondary">Додати</button>
+  </form>
+</section>
+<section>
+  <h3>Нагадування</h3>
+  <form method="post" action="/sources/settings" class="row">
+    <label>Вигрузка вважається застарілою через, днів <input type="number" name="stale_days" value="{{ stale_days }}" min="1" max="3650"></label>
+    <button type="submit" class="secondary">Зберегти</button>
+  </form>
+</section>
+</div>
+{% endblock %}

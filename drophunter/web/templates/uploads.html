@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Завантаження{% endblock %}
+{% block content %}
+<h2>Завантаження вигрузок Ahrefs</h2>
+<form id="upload-form" hx-post="/uploads" hx-encoding="multipart/form-data" hx-target="#upload-result">
+  <label class="dropzone" id="dropzone">
+    <input type="file" name="files" id="files" multiple accept=".csv,.tsv,.txt">
+    <b>Перетягніть сюди CSV-файли</b> або натисніть, щоб вибрати (можна багато за раз).
+    <small>Формат: Ahrefs → Site Explorer → Outgoing links → <i>Linked domains</i> → Export. Джерело й дата беруться з імені файлу.</small>
+  </label>
+  <progress id="upload-progress" value="0" max="100" hidden></progress>
+</form>
+<div id="upload-result"></div>
+
+{% include "partials/uploads_table.html" %}
+{% endblock %}

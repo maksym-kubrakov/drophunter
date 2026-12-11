@@ -1,0 +1,57 @@
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi.templating import Jinja2Templates
+
+templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+
+
+def num(value) -> str:
+    if value is None or value == "":
+        return "—"
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if f.is_integer():
+        return f"{int(f):,}".replace(",", " ")
+    return f"{f:,.1f}".replace(",", " ")
+
+
+def dt(value, fmt: str = "%Y-%m-%d %H:%M") -> str:
+    if not value:
+        return "—"
+    return value.strftime(fmt)
+
+
+def ago(value) -> str:
+    if not value:
+        return "—"
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    days = (datetime.now(timezone.utc) - value).days
+    if days <= 0:
+        return "сьогодні"
+    return f"{days} дн. тому"
+
+
+def days_since(value) -> int | None:
+    if not value:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - value).days
+
+
+templates.env.filters.update(num=num, dt=dt, ago=ago)
+templates.env.globals.update(days_since=days_since)
+
+UPLOAD_STATUS = {
+    "analyzing": ("Аналіз…", "busy"),
+    "ready": ("Готовий до імпорту", "ok"),
+    "importing": ("Імпорт…", "busy"),
+    "imported": ("Імпортовано", "done"),
+    "failed": ("Помилка", "err"),
+}
+NORM_STATUS = {"OK": ("Домен", "ok"), "INVALID": ("Не домен", "err"), "EXCLUDED": ("Не продається", "muted")}
+templates.env.globals.update(UPLOAD_STATUS=UPLOAD_STATUS, NORM_STATUS=NORM_STATUS)

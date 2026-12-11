@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Дашборд{% endblock %}
+{% block content %}
+<h2>Дашборд</h2>
+<div class="cards">
+  <a class="card" href="/domains"><span class="big">{{ d.domains_total|num }}</span><span>доменів у всесвіті</span>
+    <small>{{ d.domains_ok|num }} доменів · {{ d.domains_excluded|num }} не продаються · {{ d.domains_invalid|num }} не домени</small></a>
+  <a class="card" href="/domains?min_dr=10"><span class="big">{{ d.domains_dr10|num }}</span><span>доменів з DR ≥ 10 (з CSV)</span>
+    <small>кандидати для наступних етапів</small></a>
+  <a class="card" href="/sources"><span class="big">{{ d.sources|num }}</span><span>джерел</span>
+    {% if d.sources_stale %}<small class="warn">{{ d.sources_stale }} з вигрузкою старшою за {{ d.stale_days }} дн.</small>
+    {% else %}<small>усі вигрузки свіжі</small>{% endif %}</a>
+  <a class="card" href="/uploads"><span class="big">{{ d.uploads_imported|num }}</span><span>файлів імпортовано</span>
+    <small>{% if d.uploads_pending %}{{ d.uploads_pending }} очікують{% else %}черга порожня{% endif %}</small></a>
+</div>
+
+<div class="grid2">
+<section>
+  <h3>Останні завантаження</h3>
+  <table class="compact">
+    <thead><tr><th>Файл</th><th>Джерело</th><th>Статус</th><th class="r">Нових доменів</th></tr></thead>
+    <tbody>
+    {% for u in d.last_uploads %}
+      <tr><td><a href="/uploads/{{ u.id }}">{{ u.filename|truncate(48) }}</a></td><td>{{ u.source_domain or '—' }}</td>
+        <td><span class="badge {{ UPLOAD_STATUS[u.status][1] }}">{{ UPLOAD_STATUS[u.status][0] }}</span></td>
+        <td class="r">{{ u.new_domains|num }}</td></tr>
+    {% else %}<tr><td colspan="4">Ще нічого не завантажено. <a href="/uploads">Завантажити CSV →</a></td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+<section>
+  <h3>Фонові задачі</h3>
+  <p>У черзі: <b>{{ d.jobs.get('todo', 0) }}</b> · виконуються: <b>{{ d.jobs.get('doing', 0) }}</b>
+    · з помилкою: <b class="{{ 'err-text' if d.jobs.get('failed') }}">{{ d.jobs.get('failed', 0) }}</b></p>
+  <p class="muted">Якщо задачі довго «в черзі» — перевірте, що працює воркер: <code>docker compose logs -f worker</code></p>
+  <h3>Далі</h3>
+  <p class="muted">DNS-перевірка, префільтр, перевірка доступності, Ahrefs, скор і Wayback з'являться на етапах M2–M6.</p>
+</section>
+</div>
+{% endblock %}
