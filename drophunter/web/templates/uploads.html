@@ -1,12 +1,17 @@
 {% extends "base.html" %}
 {% block title %}Завантаження{% endblock %}
 {% block content %}
-<h2>Завантаження вигрузок Ahrefs</h2>
+<div class="page-head">
+  <div><h2>Завантаження</h2>
+    <p>Вигрузки Ahrefs «Linked domains». Після завантаження система покаже прев'ю (джерело, гео, скільки нових доменів) — потім імпорт.</p></div>
+</div>
 <form id="upload-form" hx-post="/uploads" hx-encoding="multipart/form-data" hx-target="#upload-result">
   <label class="dropzone" id="dropzone">
     <input type="file" name="files" id="files" multiple accept=".csv,.tsv,.txt">
-    <b>Перетягніть сюди CSV-файли</b> або натисніть, щоб вибрати (можна багато за раз).
-    <small>Формат: Ahrefs → Site Explorer → Outgoing links → <i>Linked domains</i> → Export. Джерело й дата беруться з імені файлу.</small>
+    <span class="dz-ico">⇪</span>
+    <b>Перетягніть сюди CSV-файли або натисніть, щоб вибрати</b>
+    <small>Можна багато файлів за раз. Ahrefs → Site Explorer → Outgoing links → <i>Linked domains</i> → Export.
+      Назви файлів не змінюйте — з них береться сайт-джерело й дата.</small>
   </label>
   <progress id="upload-progress" value="0" max="100" hidden></progress>
 </form>

@@ -1,39 +1,55 @@
 {% extends "base.html" %}
 {% block title %}Прогін{% endblock %}
 {% block content %}
-<h2>Прогін воронки</h2>
-<p class="muted">Прогін бере «всесвіт» доменів і проганяє його через дешеві етапи: <b>DNS</b> (безкоштовно) → <b>кандидати</b> за правилами зон
- → <b>префільтр</b> (зони, DR, спам, шаблонні посилання). Повторно перевіряється лише те, у чого минув термін (TTL у налаштуваннях).
- Перевірка доступності, Ahrefs і Wayback додадуться на етапах M3–M6.</p>
+<div class="page-head">
+  <div><h2>Прогін</h2>
+    <p>Прогін проводить усі домени через безкоштовні етапи: <b>DNS</b> → <b>кандидати</b> на «вільний» → <b>префільтр</b> (зони, DR, спам).
+      Уже перевірене повторно не перевіряється, доки не мине термін (налаштовується).</p></div>
+</div>
 
 {% if active %}
-  <p class="msg warn">Зараз іде прогін №{{ active.id }} — <a href="/runs/{{ active.id }}">дивитись прогрес →</a></p>
+  <div class="next-step">
+    <div><div class="eyebrow">Зараз</div><h3>Іде прогін №{{ active.id }}</h3>
+      <p>Можна закрити сторінку — прогін працює у фоні.</p></div>
+    <a class="button" href="/runs/{{ active.id }}">Дивитись прогрес →</a>
+  </div>
 {% else %}
-<article>
-  <form method="post" action="/runs">
-    <p>Нормальних доменів ще не перевірених DNS: <b>{{ due.never|num }}</b> · уже перевірених: <b>{{ due.checked|num }}</b>
-      (з них повторно перевіряться лише ті, у кого минув TTL).</p>
-    <label><input type="checkbox" name="force_dns"> Перевірити DNS для всіх доменів, ігноруючи TTL</label>
-    <label><input type="checkbox" name="only_prefilter"> Лише переграти префільтр (без DNS) — напр. після зміни спам-словника чи порогів</label>
-    <button type="submit">Запустити прогін</button>
-  </form>
-</article>
+<form method="post" action="/runs" class="panel">
+  <div class="panel-head">
+    <div>
+      <h3>Новий прогін</h3>
+      <p class="muted" style="margin:.3rem 0 0">
+        {% if due.never %}Нових доменів (ще не перевірялись): <b class="ok-text">{{ due.never|num }}</b>. {% endif %}
+        Уже перевірених: <b>{{ due.checked|num }}</b> — з них повторно підуть лише ті, у кого минув термін.</p>
+    </div>
+    <button type="submit">▶ Запустити прогін</button>
+  </div>
+  <details class="more" style="margin:0">
+    <summary>Додаткові параметри</summary>
+    <label class="check"><input type="checkbox" name="force_dns">
+      <span>Перевірити DNS для всіх доменів заново<small>Ігнорує терміни. Для 400 тис. доменів — близько 10 хв.</small></span></label>
+    <label class="check"><input type="checkbox" name="only_prefilter">
+      <span>Лише переграти префільтр, без DNS<small>Секунди. Корисно після зміни спам-словника або порогів у налаштуваннях.</small></span></label>
+  </details>
+</form>
 {% endif %}
 
-<h3>Історія</h3>
+<h3>Історія прогонів</h3>
+<div class="table-wrap">
 <table class="compact">
-  <thead><tr><th>№</th><th>Початок</th><th>Кінець</th><th>Статус</th><th>Етап</th><th class="r">DNS перевірено</th>
+  <thead><tr><th>№</th><th>Початок</th><th>Тривалість</th><th>Статус</th><th class="r">DNS перевірено</th>
     <th class="r">Кандидатів</th><th class="r">Пройшли префільтр</th></tr></thead>
   <tbody>
   {% for r in runs %}{% set s = r.stats or {} %}{% set st = s.get('stages', {}) %}
-    <tr><td><a href="/runs/{{ r.id }}">{{ r.id }}</a></td><td>{{ r.started_at|dt }}</td><td>{{ r.finished_at|dt }}</td>
+    <tr><td><a href="/runs/{{ r.id }}">№{{ r.id }}</a></td><td>{{ r.started_at|dt }}</td>
+      <td class="muted">{% if r.finished_at %}{{ duration(r.started_at, r.finished_at) }}{% elif r.status in ('running', 'queued', 'stopping') %}{{ duration(r.started_at) }}…{% else %}—{% endif %}</td>
       <td><span class="badge {{ RUN_STATUS[r.status][1] }}" {% if r.error %}title="{{ r.error }}"{% endif %}>{{ RUN_STATUS[r.status][0] }}</span>
-        {% if (r.params or {}).get('only_prefilter') %}<small class="muted">лише префільтр</small>{% endif %}</td>
-      <td>{{ STAGE_LABELS.get(s.get('stage'), s.get('stage') or '—') }}</td>
+        {% if (r.params or {}).get('only_prefilter') %}<small class="muted">лише префільтр</small>{% elif (r.params or {}).get('force_dns') %}<small class="muted">повний DNS</small>{% endif %}</td>
       <td class="r">{{ st.get('dns', {}).get('done')|num }}</td>
       <td class="r">{{ st.get('candidates', {}).get('candidates')|num }}</td>
-      <td class="r">{{ st.get('prefilter', {}).get('states', {}).get('PASS')|num }}</td></tr>
-  {% else %}<tr><td colspan="8" class="muted">Прогонів ще не було.</td></tr>{% endfor %}
+      <td class="r"><a href="/domains?pf=PASS"><b>{{ st.get('prefilter', {}).get('states', {}).get('PASS')|num }}</b></a></td></tr>
+  {% else %}<tr><td colspan="7" class="empty">Прогонів ще не було.</td></tr>{% endfor %}
   </tbody>
 </table>
+</div>
 {% endblock %}

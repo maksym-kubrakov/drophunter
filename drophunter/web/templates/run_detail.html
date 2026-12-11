@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Прогін №{{ r.id }}{% endblock %}
 {% block content %}
-<p><a href="/runs">← Усі прогони</a></p>
-<h2>Прогін №{{ r.id }} <small class="muted">від {{ r.started_at|dt }}</small></h2>
+<a class="back" href="/runs">← Усі прогони</a>
+<div class="page-head"><div><h2>Прогін №{{ r.id }}</h2><p>Розпочато {{ r.started_at|dt }}</p></div></div>
 {% include "partials/run_live.html" %}
 {% endblock %}

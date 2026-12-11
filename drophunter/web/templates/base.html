@@ -1,33 +1,51 @@
 <!doctype html>
-<html lang="uk" data-theme="light">
+<html lang="uk" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>{% block title %}DropHunter{% endblock %} · DropHunter</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ff7a1a'/><text x='16' y='22' font-size='17' font-family='Arial' font-weight='800' text-anchor='middle' fill='%231a1205'>D</text></svg>">
   <link rel="stylesheet" href="/static/vendor/pico.min.css">
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <nav class="container-fluid">
-      <ul><li><a href="/" class="brand">DropHunter</a></li></ul>
-      <ul class="menu">
-        <li><a href="/" {% if nav == 'dash' %}aria-current="page"{% endif %}>Дашборд</a></li>
-        <li><a href="/uploads" {% if nav == 'uploads' %}aria-current="page"{% endif %}>Завантаження</a></li>
-        <li><a href="/sources" {% if nav == 'sources' %}aria-current="page"{% endif %}>Джерела</a></li>
-        <li><a href="/domains" {% if nav == 'domains' %}aria-current="page"{% endif %}>Домени</a></li>
-        <li><a href="/runs" {% if nav == 'runs' %}aria-current="page"{% endif %}>Прогін</a></li>
-        <li><span class="soon" title="Етап M4">Результати</span></li>
-        <li><span class="soon" title="Етап M3">Watchlist</span></li>
-        <li><a href="/settings" {% if nav == 'settings' %}aria-current="page"{% endif %}>Налаштування</a></li>
-        <li><form method="post" action="/logout" class="inline"><button class="link">Вийти</button></form></li>
-      </ul>
+<div class="shell">
+  <aside class="sidebar">
+    <a href="/" class="logo"><span class="logo-mark">D</span>DropHunter</a>
+
+    <nav class="nav-group">
+      <a class="nav-link" href="/" {% if nav == 'dash' %}aria-current="page"{% endif %}><span class="nav-ico">◧</span>Огляд</a>
     </nav>
-  </header>
-  <main class="container-fluid">
+
+    <nav class="nav-group">
+      <div class="nav-title">Робочий процес</div>
+      <a class="nav-link" href="/uploads" {% if nav == 'uploads' %}aria-current="page"{% endif %}><span class="nav-step">1</span>Завантаження</a>
+      <a class="nav-link" href="/runs" {% if nav == 'runs' %}aria-current="page"{% endif %}><span class="nav-step">2</span>Прогін</a>
+      <a class="nav-link" href="/domains" {% if nav == 'domains' %}aria-current="page"{% endif %}><span class="nav-step">3</span>Домени</a>
+      <span class="nav-link disabled" title="З'явиться на етапі M3: перевірка, чи домен справді вільний"><span class="nav-step">4</span>Watchlist<span class="pill">M3</span></span>
+      <span class="nav-link disabled" title="З'явиться на етапі M4: метрики Ahrefs, скор і плашки"><span class="nav-step">5</span>Результати<span class="pill">M4</span></span>
+    </nav>
+
+    <nav class="nav-group">
+      <div class="nav-title">Довідники</div>
+      <a class="nav-link" href="/sources" {% if nav == 'sources' %}aria-current="page"{% endif %}><span class="nav-ico">⌂</span>Джерела</a>
+      <a class="nav-link" href="/settings/spam" {% if nav == 'spam' %}aria-current="page"{% endif %}><span class="nav-ico">⊘</span>Спам-словник</a>
+      <a class="nav-link" href="/settings" {% if nav == 'settings' %}aria-current="page"{% endif %}><span class="nav-ico">⚙</span>Налаштування</a>
+    </nav>
+
+    <div id="run-indicator" class="run-indicator" hx-get="/runs/indicator" hx-trigger="load, every 4s" hx-swap="innerHTML"></div>
+
+    <div class="sidebar-foot">
+      <form method="post" action="/logout"><button class="nav-link"><span class="nav-ico">⇥</span>Вийти</button></form>
+    </div>
+  </aside>
+
+  <main class="content">
     {% block content %}{% endblock %}
   </main>
+</div>
 </body>
 </html>

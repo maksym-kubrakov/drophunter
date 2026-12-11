@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Файл №{{ u.id }}{% endblock %}
 {% block content %}
-<p><a href="/uploads">← Завантаження</a></p>
-<h2>{{ u.filename }}</h2>
+<a class="back" href="/uploads">← Завантаження</a>
+<h2 style="word-break:break-all">{{ u.filename }}</h2>
 <p><span class="badge {{ UPLOAD_STATUS[u.status][1] }}">{{ UPLOAD_STATUS[u.status][0] }}</span>
   {% if u.error %}<span class="err-text">{{ u.error }}</span>{% endif %}
   {% if u.status == 'analyzing' or u.status == 'importing' %}<span class="muted">— оновіть сторінку за кілька секунд</span>{% endif %}</p>
 
 <div class="grid2">
-<section>
+<section class="panel">
   <h3>Джерело</h3>
   {% if u.status == 'imported' %}
     <p>Сайт-джерело: <b><a href="/domains?source_id={{ u.source_id }}">{{ u.source_domain }}</a></b> · гео: <b>{{ u.geo or '—' }}</b>
@@ -17,7 +17,7 @@
     <form method="post" action="/uploads/{{ u.id }}/meta" class="row">
       <label>Сайт-джерело <input name="source_domain" value="{{ u.source_domain or '' }}" placeholder="example.pl" required></label>
       <label>Гео <input name="geo" value="{{ u.geo or '' }}" placeholder="PL" size="6"></label>
-      <button type="submit" class="secondary">Зберегти</button>
+      <button type="submit" class="ghost">Зберегти</button>
     </form>
     <p class="muted"><small>Дата експорту з імені файлу: {{ u.export_at|dt }}{% if u.export_mode %} · режим: {{ u.export_mode }}{% endif %}.
       Гео — довільний код (PL, RO, ES, …); якщо джерело вже є в базі, береться його гео.</small></p>
@@ -25,7 +25,7 @@
       <form method="post" action="/uploads/{{ u.id }}/import"><button {% if not u.source_domain %}disabled{% endif %}>Імпортувати у всесвіт</button></form>
     {% endif %}
     {% if u.status in ('ready', 'failed') %}
-      <form method="post" action="/uploads/{{ u.id }}/reanalyze"><button class="secondary outline small">Проаналізувати ще раз</button></form>
+      <form method="post" action="/uploads/{{ u.id }}/reanalyze"><button class="ghost small">Проаналізувати ще раз</button></form>
     {% endif %}
   {% endif %}
 
@@ -51,7 +51,7 @@
   </table>
   {% endif %}
 </section>
-<section>
+<section class="panel">
   {% if s %}
   <h3>Зони (нормальні домени)</h3>
   <table class="compact kv">{% for z, c in s.zones_top %}<tr><th>.{{ z }}</th><td>{{ c|num }}</td></tr>{% endfor %}</table>

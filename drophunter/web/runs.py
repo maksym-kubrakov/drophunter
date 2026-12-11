@@ -50,6 +50,12 @@ def _ctx(db: Session, run: Run) -> dict:
     return {"r": run, "s": run.stats or {}, "REASON_LABELS": REASON_LABELS, "is_active": run.status in ACTIVE}
 
 
+@router.get("/indicator", response_class=HTMLResponse)
+def run_indicator(request: Request, db: Session = Depends(get_db)):
+    """Маленький блок у бічній панелі: чи йде зараз прогін і на якому він етапі."""
+    return templates.TemplateResponse(request, "partials/run_indicator.html", {"run": active_run(db)})
+
+
 @router.get("/{run_id}", response_class=HTMLResponse)
 def run_detail(request: Request, run_id: int, db: Session = Depends(get_db)):
     run = db.get(Run, run_id)

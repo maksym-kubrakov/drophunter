@@ -1,45 +1,68 @@
 {% extends "base.html" %}
-{% block title %}Дашборд{% endblock %}
+{% block title %}Огляд{% endblock %}
 {% block content %}
-<h2>Дашборд</h2>
+<div class="page-head"><div><h2>Огляд</h2></div></div>
+
+<div class="next-step">
+  <div>
+    <div class="eyebrow">Що далі</div>
+    <h3>{{ next.title }}</h3>
+    <p>{{ next.text }}</p>
+  </div>
+  {% if next.post %}
+    <form method="post" action="{{ next.post }}"><button>{{ next.label }} →</button></form>
+  {% else %}
+    <a class="button" href="{{ next.href }}">{{ next.label }} →</a>
+  {% endif %}
+</div>
+
 <div class="cards">
-  <a class="card" href="/domains"><span class="big">{{ d.domains_total|num }}</span><span>доменів у всесвіті</span>
+  <a class="card" href="/domains?status=all"><span class="label">Доменів у всесвіті</span><span class="big">{{ d.domains_total|num }}</span>
     <small>{{ d.domains_ok|num }} доменів · {{ d.domains_excluded|num }} не продаються · {{ d.domains_invalid|num }} не домени</small></a>
-  <a class="card" href="/domains?min_dr=10"><span class="big">{{ d.domains_dr10|num }}</span><span>доменів з DR ≥ 10 (з CSV)</span>
-    <small>кандидати для наступних етапів</small></a>
-  <a class="card" href="/sources"><span class="big">{{ d.sources|num }}</span><span>джерел</span>
+  <a class="card" href="/domains?dns=candidate"><span class="label">Кандидати на «вільний» (DNS)</span>
+    <span class="big">{% if d.last_run %}{{ (d.last_run.stats or {}).get('stages', {}).get('candidates', {}).get('candidates')|num }}{% else %}—{% endif %}</span>
+    <small>{% if d.dns_never %}{{ d.dns_never|num }} ще не перевірені{% else %}усі домени перевірені{% endif %}</small></a>
+  <a class="card accent" href="/domains?pf=PASS"><span class="label">Пройшли префільтр</span><span class="big">{{ d.pf_pass|num }}</span>
+    <small>чекають перевірки доступності (M3)</small></a>
+  <a class="card" href="/sources"><span class="label">Джерел</span><span class="big">{{ d.sources|num }}</span>
     {% if d.sources_stale %}<small class="warn">{{ d.sources_stale }} з вигрузкою старшою за {{ d.stale_days }} дн.</small>
     {% else %}<small>усі вигрузки свіжі</small>{% endif %}</a>
-  <a class="card" href="/uploads"><span class="big">{{ d.uploads_imported|num }}</span><span>файлів імпортовано</span>
-    <small>{% if d.uploads_pending %}{{ d.uploads_pending }} очікують{% else %}черга порожня{% endif %}</small></a>
 </div>
 
 <div class="grid2">
-<section>
-  <h3>Останні завантаження</h3>
+<section class="panel">
+  <div class="panel-head"><h3>Воронка останнього прогону</h3>
+    {% if d.last_run %}<a href="/runs/{{ d.last_run.id }}" class="muted"><small>№{{ d.last_run.id }} · {{ d.last_run.finished_at|ago }} →</small></a>{% endif %}</div>
+  {% set funnel = (d.last_run.stats or {}).get('funnel') if d.last_run else none %}
+  {% if funnel %}
+    {% set top = funnel[1].n or 1 %}
+    {% for f in funnel[1:] %}
+      <div class="funnel-row">
+        <div class="funnel-label">{% if f.link %}<a href="{{ f.link }}">{{ f.label }}</a>{% else %}{{ f.label }}{% endif %}</div>
+        <div class="funnel-bar"><span style="width: {{ [100, [0.6, 100 * f.n / top]|max]|min }}%"></span></div>
+        <div class="funnel-n">{{ f.n|num }}</div>
+      </div>
+    {% endfor %}
+  {% else %}
+    <p class="muted">Прогонів ще не було. Після першого прогону тут буде видно, скільки доменів відсіялось на кожному етапі.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h3>Останні завантаження</h3><a href="/uploads" class="muted"><small>усі →</small></a></div>
   <table class="compact">
-    <thead><tr><th>Файл</th><th>Джерело</th><th>Статус</th><th class="r">Нових доменів</th></tr></thead>
     <tbody>
     {% for u in d.last_uploads %}
-      <tr><td><a href="/uploads/{{ u.id }}">{{ u.filename|truncate(48) }}</a></td><td>{{ u.source_domain or '—' }}</td>
+      <tr><td><a href="/uploads/{{ u.id }}" title="{{ u.filename }}">{{ u.source_domain or u.filename|truncate(40) }}</a></td>
         <td><span class="badge {{ UPLOAD_STATUS[u.status][1] }}">{{ UPLOAD_STATUS[u.status][0] }}</span></td>
-        <td class="r">{{ u.new_domains|num }}</td></tr>
-    {% else %}<tr><td colspan="4">Ще нічого не завантажено. <a href="/uploads">Завантажити CSV →</a></td></tr>{% endfor %}
+        <td class="r">{% if u.new_domains is not none %}+{{ u.new_domains|num }}{% endif %}</td></tr>
+    {% else %}<tr><td class="empty">Ще нічого не завантажено. <a href="/uploads">Завантажити CSV →</a></td></tr>{% endfor %}
     </tbody>
   </table>
-</section>
-<section>
-  <h3>Фонові задачі</h3>
-  <p>У черзі: <b>{{ d.jobs.get('todo', 0) }}</b> · виконуються: <b>{{ d.jobs.get('doing', 0) }}</b>
-    · з помилкою: <b class="{{ 'err-text' if d.jobs.get('failed') }}">{{ d.jobs.get('failed', 0) }}</b></p>
-  <p class="muted">Якщо задачі довго «в черзі» — перевірте, що працює воркер: <code>docker compose logs -f worker</code></p>
-  <h3>Прогін</h3>
-  {% if d.active_run %}<p class="msg warn">Іде прогін <a href="/runs/{{ d.active_run.id }}">№{{ d.active_run.id }}</a>…</p>{% endif %}
-  {% if d.last_run %}
-    <p>Останній повний прогін: <a href="/runs/{{ d.last_run.id }}">№{{ d.last_run.id }}</a>, {{ d.last_run.finished_at|dt }} ({{ d.last_run.finished_at|ago }}).</p>
-    <p>Зараз на перевірку доступності чекають <a href="/domains?pf=PASS"><b>{{ d.pf_pass|num }}</b></a> доменів (етап M3).</p>
-  {% else %}<p>Прогонів ще не було. <a href="/runs">Запустити →</a></p>{% endif %}
-  <p class="muted"><small>Перевірка доступності, Ahrefs, скор і Wayback з'являться на етапах M3–M6.</small></p>
+  {% if d.jobs.get('failed') or d.jobs.get('todo', 0) > 5 %}
+    <p class="msg warn">Фонові задачі: у черзі {{ d.jobs.get('todo', 0) }}, з помилкою {{ d.jobs.get('failed', 0) }}.
+      Якщо черга не зменшується — перевірте воркер: <code>docker compose logs -f worker</code></p>
+  {% endif %}
 </section>
 </div>
 {% endblock %}

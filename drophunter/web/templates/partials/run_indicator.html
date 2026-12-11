@@ -1,0 +1,9 @@
+{% if run %}{% set s = run.stats or {} %}{% set d = s.get('stages', {}).get('dns', {}) %}
+<a href="/runs/{{ run.id }}">
+  <span class="badge busy">{{ RUN_STATUS[run.status][0] }}</span>
+  прогін №{{ run.id }} · {{ STAGE_LABELS.get(s.get('stage'), 'старт') }}
+  {% if s.get('stage') == 'dns' and d.get('total') %}
+    <progress value="{{ d.done }}" max="{{ d.total }}"></progress>
+  {% else %}<progress></progress>{% endif %}
+</a>
+{% endif %}

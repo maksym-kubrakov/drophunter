@@ -1,22 +1,25 @@
 <!doctype html>
-<html lang="uk" data-theme="light">
+<html lang="uk" data-theme="dark">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>Вхід · DropHunter</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ff7a1a'/><text x='16' y='22' font-size='17' font-family='Arial' font-weight='800' text-anchor='middle' fill='%231a1205'>D</text></svg>">
   <link rel="stylesheet" href="/static/vendor/pico.min.css">
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<main class="container login">
-  <article>
-    <h1>DropHunter</h1>
+<main class="login-wrap">
+  <div class="login-card">
+    <div class="logo"><span class="logo-mark">D</span>DropHunter</div>
     {% if error %}<p class="msg err">{{ error }}</p>{% endif %}
     <form method="post" action="/login">
       <label>Логін <input name="username" autocomplete="username" required autofocus></label>
       <label>Пароль <input name="password" type="password" autocomplete="current-password" required></label>
       <button type="submit">Увійти</button>
     </form>
-  </article>
+    <p class="muted" style="margin:0"><small>Логін і пароль — у файлі <code>.env</code> у папці проєкту.</small></p>
+  </div>
 </main>
 </body>
 </html>

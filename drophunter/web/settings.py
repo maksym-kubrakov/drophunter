@@ -82,7 +82,7 @@ def settings_renormalize():
 @router.get("/spam", response_class=HTMLResponse)
 def spam_page(request: Request, db: Session = Depends(get_db), error: str = ""):
     rows = db.scalars(select(SpamPattern).order_by(SpamPattern.category, SpamPattern.id)).all()
-    return templates.TemplateResponse(request, "spam.html", {"rows": rows, "error": error, "nav": "settings"})
+    return templates.TemplateResponse(request, "spam.html", {"rows": rows, "error": error, "nav": "spam"})
 
 
 @router.post("/spam/add")

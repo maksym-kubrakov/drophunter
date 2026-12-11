@@ -3,21 +3,20 @@
   <div class="table-head">
     <h3>Файли</h3>
     {% if ready_count %}
-      <button hx-post="/uploads/import-ready" hx-target="#uploads-table" hx-swap="outerHTML">
+      <button class="small" hx-post="/uploads/import-ready" hx-target="#uploads-table" hx-swap="outerHTML">
         Імпортувати всі готові ({{ ready_count }})</button>
     {% endif %}
   </div>
-  <div class="overflow-auto">
+  <div class="table-wrap">
   <table class="compact">
     <thead><tr>
-      <th>№</th><th>Файл</th><th>Джерело</th><th>Гео</th><th>Дата експорту</th>
+      <th>Файл</th><th>Джерело</th><th>Гео</th><th>Дата експорту</th>
       <th class="r">Рядків</th><th class="r">Доменів</th><th class="r">Нових у всесвіті</th>
       <th class="r">Не домени / не продаються</th><th>Статус</th><th></th>
     </tr></thead>
     <tbody>
     {% for u in uploads %}{% set s = u.stats or {} %}
       <tr>
-        <td>{{ u.id }}</td>
         <td><a href="/uploads/{{ u.id }}" title="{{ u.filename }}">{{ u.filename|truncate(46) }}</a></td>
         <td>{% if u.source_domain %}{{ u.source_domain }}{% else %}<span class="err-text">не визначено</span>{% endif %}</td>
         <td>{{ u.geo or '—' }}</td>
@@ -32,16 +31,20 @@
             <button class="small" hx-post="/uploads/{{ u.id }}/import" hx-target="#uploads-table" hx-swap="outerHTML">Імпорт</button>
           {% endif %}
           {% if u.status in ('ready', 'failed', 'analyzing') %}
-            <button class="small secondary outline" hx-post="/uploads/{{ u.id }}/delete" hx-target="#uploads-table"
+            <button class="small danger" title="Видалити файл" hx-post="/uploads/{{ u.id }}/delete" hx-target="#uploads-table"
                     hx-swap="outerHTML" hx-confirm="Видалити файл {{ u.filename }}?">✕</button>
           {% endif %}
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="11" class="muted">Поки порожньо.</td></tr>
+      <tr><td colspan="10" class="empty">Файлів ще немає — перетягніть CSV у поле вище.</td></tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
+  {% if not ready_count and not busy and uploads and uploads[0].status == 'imported' %}
+    <div class="next-step" style="margin-top:1rem"><div><div class="eyebrow">Далі</div><h3>Файли імпортовано</h3>
+      <p>Запустіть прогін, щоб перевірити нові домени.</p></div><a class="button" href="/runs">До прогону →</a></div>
+  {% endif %}
   <p class="muted"><small>«Нових у всесвіті» — доменів, яких ще немає в базі. Імпорт той самий файл двічі не прийме (перевірка за хешем).</small></p>
 </div>

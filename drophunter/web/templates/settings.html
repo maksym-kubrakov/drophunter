@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Налаштування{% endblock %}
 {% block content %}
-<h2>Налаштування</h2>
-<p><a href="/settings/spam">Спам-словник →</a></p>
+<div class="page-head"><div><h2>Налаштування</h2>
+  <p>Пороги DNS і префільтра. Спам-патерни — в <a href="/settings/spam">спам-словнику</a>.</p></div></div>
 {% if saved == 1 %}<p class="msg ok">Збережено. Нові пороги префільтра застосуються в наступному прогоні
   (або <a href="/runs">запустіть «лише переграти префільтр»</a>).</p>{% endif %}
 {% if saved == 2 %}<p class="msg ok">Нормалізацію поставлено в чергу — статуси доменів оновляться за хвилину-дві.</p>{% endif %}
 <form method="post" action="/settings">
 <div class="grid2">
-<section>
+<section class="panel">
   <h3>DNS</h3>
   {% for key, f in fields.items() if key.startswith('dns.') %}
     <label>{{ f[0] }} <input type="number" step="any" name="{{ key }}" value="{{ s[key] }}">
@@ -16,7 +16,7 @@
   {% endfor %}
   <p class="muted"><small>Що означає кожна DNS-відповідь для кожної зони, і контрольні домени — у файлі <code>config/zones.yaml</code>.</small></p>
 </section>
-<section>
+<section class="panel">
   <h3>Префільтр</h3>
   <p class="muted"><small>Кандидат проходить, якщо <b>DR з CSV ≥ порогу</b> АБО <b>джерел ≥ N з ≥ M різних мереж</b>;
     і в назві немає спам-патернів; і це не шаблонне посилання.</small></p>
@@ -33,11 +33,12 @@
   <p class="muted"><small>Домени з інших зон не видаляються — вони потрапляють у «кошик» і їх видно у фільтрі доменів.</small></p>
 </section>
 </div>
-<button type="submit">Зберегти</button>
+<button type="submit">Зберегти налаштування</button>
 </form>
 
 <h3>Обслуговування</h3>
+<p class="muted"><small>Потрібно лише після ручної зміни файлу <code>config/normalize.yaml</code>.</small></p>
 <form method="post" action="/settings/renormalize" onsubmit="return confirm('Переграти нормалізацію всіх доменів за поточними правилами config/normalize.yaml?')">
-  <button class="secondary outline">Переграти нормалізацію (після зміни config/normalize.yaml)</button>
+  <button class="ghost">Переграти нормалізацію</button>
 </form>
 {% endblock %}

@@ -43,8 +43,25 @@ def days_since(value) -> int | None:
     return (datetime.now(timezone.utc) - value).days
 
 
+def duration(start, end=None) -> str:
+    """Тривалість «2 хв 05 с» між start і end (або зараз)."""
+    if not start:
+        return "—"
+    end = end or datetime.now(timezone.utc)
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=timezone.utc)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=timezone.utc)
+    sec = max(0, int((end - start).total_seconds()))
+    if sec < 60:
+        return f"{sec} с"
+    if sec < 3600:
+        return f"{sec // 60} хв {sec % 60:02d} с"
+    return f"{sec // 3600} год {sec % 3600 // 60:02d} хв"
+
+
 templates.env.filters.update(num=num, dt=dt, ago=ago)
-templates.env.globals.update(days_since=days_since)
+templates.env.globals.update(days_since=days_since, duration=duration)
 
 UPLOAD_STATUS = {
     "analyzing": ("Аналіз…", "busy"),
@@ -64,5 +81,8 @@ RUN_STATUS = {
 STAGE_LABELS = {"dns": "DNS", "candidates": "Кандидати", "prefilter": "Префільтр", "done": "Готово", "paused": "Пауза"}
 DNS_LABELS = {"ALIVE": "Працює (ALIVE)", "NXDOMAIN": "Немає в зоні (NXDOMAIN)", "NO_NS": "Без NS (NO_NS)",
               "SERVFAIL": "Биті NS (SERVFAIL)", "ERROR": "Таймаут/помилка (ERROR)"}
-PF_STATUS = {"PASS": ("Пройшов", "done"), "FAIL": ("Відсіяно", "err"), "BIN": ("Кошик", "muted")}
+DNS_SHORT = {"ALIVE": "Працює", "NXDOMAIN": "Немає в зоні", "NO_NS": "Без NS", "SERVFAIL": "Биті NS",
+             "ERROR": "Помилка"}
+templates.env.globals.update(DNS_SHORT=DNS_SHORT)
+PF_STATUS = {"PASS": ("Пройшов", "pass"), "FAIL": ("Відсіяно", "err"), "BIN": ("Кошик", "muted")}
 templates.env.globals.update(RUN_STATUS=RUN_STATUS, STAGE_LABELS=STAGE_LABELS, DNS_LABELS=DNS_LABELS, PF_STATUS=PF_STATUS)

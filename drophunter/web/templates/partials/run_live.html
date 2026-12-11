@@ -1,76 +1,99 @@
 <div id="run-live" {% if is_active %}hx-get="/runs/{{ r.id }}/live" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
 {% set st = s.get('stages', {}) %}
+{% set d = st.get('dns', {}) %}{% set c = st.get('candidates', {}) %}{% set p = st.get('prefilter', {}) %}
+{% set only_pf = (r.params or {}).get('only_prefilter') %}
+
 <div class="run-head">
   <span class="badge big {{ RUN_STATUS[r.status][1] }}">{{ RUN_STATUS[r.status][0] }}</span>
-  <span>етап: <b>{{ STAGE_LABELS.get(s.get('stage'), s.get('stage') or '—') }}</b></span>
+  <span class="meta">тривалість: {{ duration(r.started_at, r.finished_at) }}</span>
   {% if r.status in ('queued', 'running') %}
-    <form method="post" action="/runs/{{ r.id }}/stop" class="inline"><button class="small secondary">Зупинити</button></form>
+    <form method="post" action="/runs/{{ r.id }}/stop" class="inline"><button class="small ghost">⏸ Зупинити</button></form>
   {% elif r.status in ('paused', 'failed') %}
-    <form method="post" action="/runs/{{ r.id }}/resume" class="inline"><button class="small">Продовжити</button></form>
-  {% elif r.status == 'stopping' %}<span class="muted">зупиняється після поточної пачки…</span>{% endif %}
-  {% if r.status == 'queued' %}<span class="muted">чекає на воркер (якщо довго — <code>docker compose logs -f worker</code>)</span>{% endif %}
+    <form method="post" action="/runs/{{ r.id }}/resume" class="inline"><button class="small">▶ Продовжити</button></form>
+    <span class="meta">уже перевірене повторно не перевіряється</span>
+  {% elif r.status == 'stopping' %}<span class="meta">зупиняється…</span>{% endif %}
+  {% if r.status == 'queued' %}<span class="meta">чекає на воркер (якщо довго — <code>docker compose logs -f worker</code>)</span>{% endif %}
 </div>
 {% if r.error %}<p class="msg err">{{ r.error }}</p>{% endif %}
 
+{% macro step(n, title, data, sub) %}
+  {% set state = 'done' if data.get('status') == 'done' else ('active' if data and is_active else '') %}
+  <div class="step {{ state }}"><span class="dot">{{ '✓' if state == 'done' else n }}</span>
+    <div><b>{{ title }}</b><small>{{ sub }}</small></div></div>
+{% endmacro %}
+<div class="stepper">
+  {% if only_pf %}
+    <div class="step"><span class="dot">–</span><div><b>DNS</b><small>пропущено (лише префільтр)</small></div></div>
+  {% else %}
+    {{ step(1, 'DNS', d, (d.done|num ~ ' з ' ~ d.total|num) if d.get('total') is not none else {'controls': 'контрольні домени…', 'wildcards': 'wildcard-зони…'}.get(d.get('status'), 'очікує')) }}
+  {% endif %}
+  {{ step(2, 'Кандидати', c, (c.get('candidates')|num ~ ' на «вільний»') if c.get('status') == 'done' else 'очікує') }}
+  {{ step(3, 'Префільтр', p, (p.get('states', {}).get('PASS', 0)|num ~ ' пройшли') if p.get('status') == 'done' else 'очікує') }}
+</div>
+
+{% if r.status == 'done' and p.get('states') %}
+  <div class="next-step">
+    <div><div class="eyebrow">Готово</div>
+      <h3>{{ p.states.get('PASS', 0)|num }} доменів пройшли префільтр</h3>
+      <p>Перегляньте список: явне сміття можна прибрати через спам-словник і переграти префільтр.</p></div>
+    <a class="button" href="/domains?pf=PASS">Переглянути домени →</a>
+  </div>
+{% endif %}
+
 <div class="grid2">
 <section>
-  {% if (r.params or {}).get('only_prefilter') %}
-    <p class="muted">Цей прогін лише переграв префільтр (без DNS).</p>
-  {% else %}
-  {% set d = st.get('dns', {}) %}
-  <h3>1. DNS {% if d.get('status') == 'done' %}✓{% endif %}</h3>
-  {% if d.get('controls') %}
-    <details {% if r.status == 'failed' %}open{% endif %}><summary>Контрольні домени</summary>
-      <ul class="plain">{% for l in d.controls %}<li>{{ l }}</li>{% endfor %}</ul></details>
-  {% endif %}
-  {% if d.get('wildcard_zones') %}
-    <p><small>Wildcard-зони (DNS неінформативний, усі домени йдуть далі): {{ d.wildcard_zones|join(', ') }}</small></p>
-  {% endif %}
-  {% if d.get('total') is not none %}
-    {% set pct = (100 * d.done / d.total) if d.total else 100 %}
-    <progress value="{{ d.done }}" max="{{ d.total or 1 }}"></progress>
-    <p>Перевірено <b>{{ d.done|num }}</b> з {{ d.total|num }} ({{ '%.0f'|format(pct) }}%)
-      {% if d.total == 0 %}<span class="muted">— усі домени мають свіжий результат (TTL)</span>{% endif %}</p>
-    <table class="compact kv">{% for k, v in d.get('states', {})|dictsort %}
-      <tr><th>{{ DNS_LABELS.get(k, k) }}</th><td class="r">{{ v|num }}</td></tr>{% endfor %}</table>
-  {% elif d %}<p class="muted">{{ {'controls': 'Контрольні запити…', 'wildcards': 'Перевірка wildcard-зон…'}.get(d.get('status'), '…') }}</p>
-  {% endif %}
-  {% endif %}
-
-  {% set c = st.get('candidates', {}) %}
-  {% if c %}<h3>2. Кандидати {% if c.get('status') == 'done' %}✓{% endif %}</h3>
-    <p>Кандидатів на «вільний»: <b><a href="/domains?dns=candidate">{{ c.get('candidates')|num }}</a></b>
-      <small class="muted">(NXDOMAIN + правила зон з config/zones.yaml + wildcard-зони)</small></p>{% endif %}
-
-  {% set p = st.get('prefilter', {}) %}
-  {% if p %}<h3>3. Префільтр {% if p.get('status') == 'done' %}✓{% endif %}</h3>
-    {% if p.get('states') %}
-    <table class="compact kv">
-      <tr><th>Пройшли</th><td class="r"><a href="/domains?pf=PASS"><b>{{ p.states.get('PASS', 0)|num }}</b></a></td></tr>
-      <tr><th>Відсіяно</th><td class="r"><a href="/domains?pf=FAIL">{{ p.states.get('FAIL', 0)|num }}</a></td></tr>
-      <tr><th>У кошику (зона не для цього гео)</th><td class="r"><a href="/domains?pf=BIN">{{ p.states.get('BIN', 0)|num }}</a></td></tr>
-    </table>
-    <p><small>Причини відсіву (один домен може мати кілька):</small></p>
-    <table class="compact kv">{% for code, n in p.get('reasons', {})|dictsort(by='value', reverse=true) %}
-      <tr><th><a href="/domains?pf=all&reason={{ code }}">{{ REASON_LABELS.get(code, code) }}</a></th><td class="r">{{ n|num }}</td></tr>{% endfor %}</table>
+  {% if not only_pf %}
+  <div class="panel">
+    <h3>DNS</h3>
+    {% if d.get('total') is not none %}
+      {% set pct = (100 * d.done / d.total) if d.total else 100 %}
+      <progress value="{{ d.done }}" max="{{ d.total or 1 }}"></progress>
+      <div class="progress-line"><span>{{ d.done|num }} з {{ d.total|num }}</span><span>{{ '%.0f'|format(pct) }}%</span></div>
+      {% if d.total == 0 %}<p class="muted"><small>Усі домени мають свіжий результат — перевіряти нічого.</small></p>{% endif %}
+      <table class="kv" style="margin-top:.8rem">{% for k, v in d.get('states', {})|dictsort(by='value', reverse=true) %}
+        <tr><th><a href="/domains?dns={{ k }}">{{ DNS_LABELS.get(k, k) }}</a></th><td class="r">{{ v|num }}</td></tr>{% endfor %}</table>
+    {% elif d %}<p class="muted">{{ {'controls': 'Контрольні запити…', 'wildcards': 'Перевірка wildcard-зон…'}.get(d.get('status'), '…') }}</p>
+    {% else %}<p class="muted">Очікує…</p>{% endif %}
+    {% if d.get('controls') %}
+      <details {% if r.status == 'failed' %}open{% endif %} style="margin:.8rem 0 0"><summary><small>Контрольні домени
+        {% if '✗' in d.controls|join %}<span class="err-text">— є збої</span>{% else %}<span class="ok-text">— усі ✓</span>{% endif %}</small></summary>
+        <ul class="plain">{% for l in d.controls %}<li>{{ l }}</li>{% endfor %}</ul></details>
     {% endif %}
+    {% if d.get('wildcard_zones') %}
+      <p class="muted" style="margin:.6rem 0 0"><small>Wildcard-зони (DNS неінформативний, усі домени йдуть далі): {{ d.wildcard_zones|join(', ') }}</small></p>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if p.get('states') %}
+  <div class="panel">
+    <h3>Префільтр</h3>
+    <table class="kv">
+      <tr><th><a href="/domains?pf=PASS">Пройшли</a></th><td class="r"><b class="ok-text">{{ p.states.get('PASS', 0)|num }}</b></td></tr>
+      <tr><th><a href="/domains?pf=FAIL">Відсіяно</a></th><td class="r">{{ p.states.get('FAIL', 0)|num }}</td></tr>
+      <tr><th><a href="/domains?pf=BIN">У кошику (зона не для цього гео)</a></th><td class="r">{{ p.states.get('BIN', 0)|num }}</td></tr>
+    </table>
+    <h4>Причини відсіву <small class="muted">(у домену може бути кілька)</small></h4>
+    <table class="kv">{% for code, n in p.get('reasons', {})|dictsort(by='value', reverse=true) %}
+      <tr><th><a href="/domains?pf=all&reason={{ code }}">{{ REASON_LABELS.get(code, code) }}</a></th><td class="r">{{ n|num }}</td></tr>{% endfor %}</table>
+  </div>
   {% endif %}
 </section>
 
 <section>
   {% if s.get('funnel') %}
-  <h3>Воронка</h3>
-  {% set top = s.funnel[1].n or 1 %}
-  <div class="funnel">
-  {% for f in s.funnel %}
-    <div class="funnel-row">
-      <div class="funnel-label">{% if f.link %}<a href="{{ f.link }}">{{ f.label }}</a>{% else %}{{ f.label }}{% endif %}</div>
-      <div class="funnel-bar"><span style="width: {{ [100, [0.4, 100 * f.n / top]|max]|min }}%"></span></div>
-      <div class="funnel-n">{{ f.n|num }}</div>
-    </div>
-  {% endfor %}
+  <div class="panel">
+    <h3>Воронка</h3>
+    {% set top = s.funnel[1].n or 1 %}
+    {% for f in s.funnel %}
+      <div class="funnel-row">
+        <div class="funnel-label">{% if f.link %}<a href="{{ f.link }}">{{ f.label }}</a>{% else %}{{ f.label }}{% endif %}</div>
+        <div class="funnel-bar"><span style="width: {{ [100, [0.6, 100 * f.n / top]|max]|min }}%"></span></div>
+        <div class="funnel-n">{{ f.n|num }}</div>
+      </div>
+    {% endfor %}
+    <p class="muted" style="margin:.8rem 0 0"><small>Ширина смуги — частка від нормальних доменів. Це стан усього всесвіту після прогону.</small></p>
   </div>
-  <p class="muted"><small>Ширина смуги — частка від нормальних доменів. Це стан усього всесвіту після прогону.</small></p>
   {% endif %}
 </section>
 </div>

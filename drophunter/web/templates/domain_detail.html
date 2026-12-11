@@ -1,29 +1,33 @@
 {% extends "base.html" %}
 {% block title %}{{ d.unicode_name or d.name }}{% endblock %}
 {% block content %}
-<p><a href="javascript:history.back()">← Назад</a></p>
-<h2>{{ d.unicode_name or d.name }} {% if d.unicode_name %}<small class="muted">{{ d.name }}</small>{% endif %}</h2>
+<a class="back" href="javascript:history.back()">← Назад</a>
+<div class="page-head"><div>
+  <h2><span class="dom" style="font-size:1.3rem">{{ d.unicode_name or d.name }}</span> {% if d.unicode_name %}<small class="muted">{{ d.name }}</small>{% endif %}</h2></div>
+  <div class="actions">
+    <button type="button" class="ghost small" data-copy="{{ d.name }}">⧉ Копіювати</button>
+    {% if d.norm_status != 'INVALID' %}
+    <a class="button ghost small" href="https://web.archive.org/web/*/{{ d.name }}" target="_blank" rel="noopener noreferrer">Web Archive ↗</a>
+    <a class="button ghost small" href="https://app.ahrefs.com/site-explorer/overview/v2/subdomains/live?target={{ d.name }}" target="_blank" rel="noopener noreferrer">Ahrefs ↗</a>
+    {% endif %}
+  </div>
+</div>
 <p><span class="badge {{ NORM_STATUS[d.norm_status][1] }}">{{ NORM_STATUS[d.norm_status][0] }}</span>
   {% if d.norm_reason %}{{ d.norm_reason }}{% endif %}
   · зона: <b>{{ ('.' ~ d.suffix) if d.suffix else '—' }}</b> · макс. DR з CSV: <b>{{ d.max_dr|num }}</b>
   · джерел: <b>{{ d.sources_count }}</b> · у всесвіті з {{ d.created_at|dt('%Y-%m-%d') }}</p>
-{% if d.norm_status != 'INVALID' %}
-<p>
-  <a href="https://web.archive.org/web/*/{{ d.name }}" target="_blank" rel="noopener noreferrer">Web Archive ↗</a> ·
-  <a href="https://app.ahrefs.com/site-explorer/overview/v2/subdomains/live?target={{ d.name }}" target="_blank" rel="noopener noreferrer">Ahrefs ↗</a>
-</p>
-{% endif %}
+
 <div class="grid2">
-<section>
+<section class="panel">
   <h3>DNS</h3>
   {% if d.dns_state %}
-    <p><span class="badge {{ 'done' if d.dns_state == 'ALIVE' else ('err' if d.dns_candidate else 'muted') }}">{{ DNS_LABELS.get(d.dns_state, d.dns_state) }}</span>
+    <p><span class="badge {{ 'accent' if d.dns_candidate else 'muted' }}">{{ DNS_LABELS.get(d.dns_state, d.dns_state) }}</span>
       {% if d.dns_candidate %}<b>кандидат на «вільний»</b>{% endif %}</p>
     <p><small>Перевірено: {{ d.dns_checked_at|dt }} · стан змінився: {{ d.dns_changed_at|dt }}{% if d.dns_detail %} · {{ d.dns_detail }}{% endif %}</small></p>
     {% if zone and zone.wildcard %}<p class="msg warn">Зона .{{ d.suffix }} — wildcard: DNS для неї неінформативний.</p>{% endif %}
   {% else %}<p class="muted">Ще не перевірявся.</p>{% endif %}
 </section>
-<section>
+<section class="panel">
   <h3>Префільтр</h3>
   {% if d.prefilter_state %}
     <p><span class="badge {{ PF_STATUS[d.prefilter_state][1] }}">{{ PF_STATUS[d.prefilter_state][0] }}</span> <small>{{ d.prefilter_at|dt }}</small></p>
@@ -33,13 +37,13 @@
 </div>
 {% if events %}
 <h3>Історія змін</h3>
-<table class="compact"><thead><tr><th>Коли</th><th>Що</th><th>Було</th><th>Стало</th><th>Прогін</th></tr></thead><tbody>
+<div class="table-wrap"><table class="compact"><thead><tr><th>Коли</th><th>Що</th><th>Було</th><th>Стало</th><th>Прогін</th></tr></thead><tbody>
 {% for e in events %}<tr><td>{{ e.at|dt }}</td><td>{{ e.kind }}</td><td>{{ e.from_state or '—' }}</td><td>{{ e.to_state or '—' }}</td>
   <td>{% if e.run_id %}<a href="/runs/{{ e.run_id }}">№{{ e.run_id }}</a>{% endif %}</td></tr>{% endfor %}
-</tbody></table>
+</tbody></table></div>
 {% endif %}
 <h3>Звідки лінкують</h3>
-<div class="overflow-auto">
+<div class="table-wrap">
 <table class="compact">
   <thead><tr><th>Джерело</th><th>Гео</th><th>Мережа</th><th class="r">DR</th><th class="r">Посилань</th><th class="r">Dofollow</th>
     <th class="r">Сторінок</th><th>Перше посилання (Ahrefs)</th><th>У вигрузках</th><th>Хости</th></tr></thead>
@@ -49,7 +53,7 @@
       <td class="r">{{ l.dr|num }}</td><td class="r">{{ l.links_from_target|num }}</td><td class="r">{{ l.dofollow|num }}</td>
       <td class="r">{{ l.linked_pages|num }}</td><td>{{ l.ahrefs_first_seen|dt('%Y-%m-%d') }}</td>
       <td>{{ l.first_seen_at|dt('%Y-%m-%d') }} — {{ l.last_seen_at|dt('%Y-%m-%d') }}</td>
-      <td><small>{{ (l.hosts or [])|join(', ') }}</small></td></tr>
+      <td class="wrap"><small>{{ (l.hosts or [])|join(', ') }}</small></td></tr>
   {% endfor %}
   </tbody>
 </table>

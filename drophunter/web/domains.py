@@ -76,12 +76,34 @@ def domains_page(request: Request, q: str = "", status: str = "OK", zone: str = 
         "SELECT suffix, count(*) FROM domains WHERE norm_status='OK' AND suffix IS NOT NULL "
         "GROUP BY 1 ORDER BY 2 DESC LIMIT 60")).all()
     srcs = db.execute(text("SELECT id, domain FROM sources ORDER BY domain")).all()
+    counts = db.execute(text("""SELECT
+        count(*) FILTER (WHERE prefilter_state = 'PASS') AS pass,
+        count(*) FILTER (WHERE dns_candidate) AS cand,
+        count(*) FILTER (WHERE prefilter_state = 'FAIL') AS fail,
+        count(*) FILTER (WHERE prefilter_state = 'BIN') AS bin,
+        count(*) FILTER (WHERE norm_status = 'OK') AS ok
+        FROM domains""")).mappings().one()
     f = dict(q=q, status=status, zone=zone, min_dr=min_dr, min_sources=min_sources,
              source_id=source_id, sort=sort, dns=dns, pf=pf, reason=reason)
     return templates.TemplateResponse(request, "domains.html", {
         "rows": rows, "total": total, "page": page, "pages": max(1, -(-total // PAGE)),
-        "zones": zones, "srcs": srcs, "f": f, "nav": "domains", "REASON_LABELS": REASON_LABELS,
+        "zones": zones, "srcs": srcs, "f": f, "counts": counts, "preset": _preset(f),
+        "advanced": sum(bool(f[k]) for k in ("zone", "source_id", "min_dr", "min_sources", "reason"))
+                    + (f["status"] != "OK") + (f["dns"] not in ("", "candidate")), "nav": "domains", "REASON_LABELS": REASON_LABELS,
     })
+
+
+def _preset(f: dict) -> str | None:
+    """Яка вкладка-пресет відповідає поточним фільтрам (None — власна комбінація)."""
+    if f["status"] != "OK":
+        return None
+    if f["pf"] in ("PASS", "FAIL", "BIN") and not f["dns"]:
+        return f["pf"].lower()
+    if f["dns"] == "candidate" and not f["pf"]:
+        return "cand"
+    if not f["dns"] and not f["pf"]:
+        return "all"
+    return None
 
 
 @router.get("/{domain_id}", response_class=HTMLResponse)

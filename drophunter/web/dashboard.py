@@ -37,7 +37,40 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
                       "AND NOT coalesce((params->>'only_prefilter')::bool, false) ORDER BY id DESC LIMIT 1").first(),
         "active_run": q("SELECT id, status FROM runs WHERE status IN ('queued','running','stopping') ORDER BY id DESC LIMIT 1").first(),
         "pf_pass": q("SELECT count(*) FROM domains WHERE prefilter_state='PASS'").scalar(),
+        "uploads_ready": q("SELECT count(*) FROM uploads WHERE status='ready'").scalar(),
+        "uploads_busy": q("SELECT count(*) FROM uploads WHERE status IN ('analyzing','importing')").scalar(),
+        "dns_never": q("SELECT count(*) FROM domains WHERE norm_status='OK' AND dns_state IS NULL").scalar(),
         "jobs": dict(q("SELECT status::text, count(*) FROM procrastinate_jobs "
                        "WHERE status IN ('todo','doing','failed') GROUP BY 1").all()),
     }
-    return templates.TemplateResponse(request, "dashboard.html", {"d": data, "nav": "dash"})
+    return templates.TemplateResponse(request, "dashboard.html",
+                                      {"d": data, "next": next_step(data), "nav": "dash"})
+
+
+def next_step(d: dict) -> dict:
+    """Одна підказка «що робити далі» — за станом системи, у порядку робочого процесу."""
+    n = lambda v: f"{v:,}".replace(",", " ")  # noqa: E731
+    if d["active_run"]:
+        return {"title": f"Іде прогін №{d['active_run'].id}",
+                "text": "Можна закрити сторінку — прогін працює у фоні. Прогрес видно в лівій панелі.",
+                "href": f"/runs/{d['active_run'].id}", "label": "Дивитись прогрес"}
+    if d["uploads_busy"]:
+        return {"title": "Файли обробляються",
+                "text": f"Аналіз або імпорт ще триває ({d['uploads_busy']}). Зазвичай це кілька секунд.",
+                "href": "/uploads", "label": "До завантажень"}
+    if d["uploads_ready"]:
+        return {"title": f"{d['uploads_ready']} файл(ів) готові до імпорту",
+                "text": "Перегляньте прев'ю (джерело, гео) та імпортуйте — домени потраплять у всесвіт.",
+                "href": "/uploads", "label": "Імпортувати"}
+    if not d["domains_total"]:
+        return {"title": "Завантажте перші вигрузки Ahrefs",
+                "text": "Site Explorer → Outgoing links → Linked domains → Export. Можна багато CSV за раз.",
+                "href": "/uploads", "label": "Завантажити CSV"}
+    if d["dns_never"] or not d["last_run"]:
+        return {"title": f"{n(d['dns_never'])} доменів ще не перевірені",
+                "text": "Прогін перевірить DNS, знайде кандидатів на «вільний» і відсіє сміття. Безкоштовно.",
+                "post": "/runs", "label": "Запустити прогін"}
+    return {"title": f"{n(d['pf_pass'])} доменів пройшли префільтр",
+            "text": "Це кандидати для перевірки доступності (етап M3). Перегляньте список і приберіть сміття "
+                    "через спам-словник.",
+            "href": "/domains?pf=PASS", "label": "Переглянути"}
