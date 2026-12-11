@@ -50,8 +50,27 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
         "jobs": dict(q("SELECT status::text, count(*) FROM procrastinate_jobs "
                        "WHERE status IN ('todo','doing','failed') GROUP BY 1").all()),
     }
-    return templates.TemplateResponse(request, "dashboard.html",
-                                      {"d": data, "next": next_step(data), "nav": "dash"})
+    from drophunter import reminders, schedule
+    from drophunter.settings_store import all_settings
+    st = all_settings(db)
+    nxt = next_step(data)
+    rem = [r for r in reminders.build(db) if r["href"] != nxt.get("href")]
+    last = q("""SELECT id, stats->'diff' FROM runs WHERE status='done' AND stats ? 'diff'
+                ORDER BY id DESC LIMIT 1""").first()
+    done_today = q("""SELECT 1 FROM runs WHERE params->>'scheduled_for' = to_char(now() AT TIME ZONE :tz, 'YYYY-MM-DD')""",
+                   tz=str(st["schedule.tz"])).first() is not None
+    return templates.TemplateResponse(request, "dashboard.html", {
+        "d": data, "next": nxt, "nav": "dash", "reminders": rem,
+        "last_diff": {"id": last[0], **(last[1] or {})} if last else None,
+        "next_run": schedule.next_run(st, done_today=done_today), "sched": st})
+
+
+@router.get("/reminders/count", response_class=HTMLResponse)
+def reminders_count(db: Session = Depends(get_db)):
+    """Лічильник у бічній панелі: скільки нагадувань вимагають уваги (термінові + попередження)."""
+    from drophunter import reminders
+    n = sum(1 for r in reminders.build(db) if r["level"] != "info")
+    return HTMLResponse(f'<span class="nav-count" title="Нагадувань: {n}">{n}</span>' if n else "<span></span>")
 
 
 def next_step(d: dict) -> dict:

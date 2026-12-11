@@ -87,14 +87,15 @@ def run_pipeline(run_id: int) -> None:
                 if not only_pf:
                     stage_availability(ctx)
             if not only_pf:
-                scoring.rescore(conn, s)
+                scoring.rescore(conn, s, run_id=ctx.id)
                 if stage_ahrefs(ctx, s):
                     ctx.stats["funnel"] = funnel(conn)
                     ctx.stats["stage"] = "ahrefs"
                     ctx.status("confirm")      # чекаємо рішення користувача: витрачати units чи ні
                     return
-                ctx.stage("score", status="done", scored=scoring.rescore(conn, s))
+                ctx.stage("score", status="done", scored=scoring.rescore(conn, s, run_id=ctx.id))
             ctx.stats["funnel"] = funnel(conn)
+            ctx.stats["diff"] = run_diff(conn, ctx.id, ctx.started_at)
             ctx.stats["stage"] = "done"
             ctx.status("done")
         except Stopped:
@@ -370,6 +371,10 @@ def stage_ahrefs(ctx: RunCtx, s: dict) -> bool:
         ctx.stage("ahrefs", status="nothing", due=0)
         return False
     plan = ahrefs_stage.plan(conn, s, len(rows))
+    auto = float(s["schedule.ahrefs_auto_units"] or 0)
+    if decision is None and ctx.params.get("scheduled") and plan["fit"] and 0 < plan["forecast"] <= auto:
+        decision = "approve"                       # межа автопідтвердження — задана вами в Налаштуваннях
+        ctx.stage("ahrefs", auto_approved=True)
     if decision != "approve":
         ctx.stage("ahrefs", status="confirm", plan=plan)
         return True
@@ -390,6 +395,38 @@ def stage_ahrefs(ctx: RunCtx, s: dict) -> bool:
     except ahrefs_stage.AhrefsStop as e:
         ctx.stage("ahrefs", status="error", error=str(e))
     return False
+
+
+DIFF_LIMIT = 30
+
+
+def run_diff(conn: psycopg.Connection, run_id: int, started_at: datetime) -> dict:
+    """Що змінилось у цьому прогоні: хто помер, звільнився, потрапив у watchlist, кого перехопили, нові рекомендації."""
+    def lst(sql: str, *args) -> dict:
+        rows = conn.execute(f"SELECT * FROM ({sql}) x ORDER BY x.max_dr DESC NULLS LAST, x.name", args).fetchall()
+        return {"n": len(rows), "items": [{"id": r[0], "name": r[1], "dr": float(r[2]) if r[2] is not None else None,
+                                           "note": r[3] if len(r) > 3 else None} for r in rows[:DIFF_LIMIT]]}
+    ev = """SELECT DISTINCT ON (d.id) d.id, d.name, d.max_dr, {note} FROM domain_events e JOIN domains d ON d.id = e.domain_id
+            WHERE e.run_id = %s AND {cond}"""
+    prev = conn.execute("SELECT max(started_at) FROM runs WHERE id < %s AND status = 'done'", (run_id,)).fetchone()[0]
+    return {
+        "since": prev.isoformat() if prev else None,
+        "new_domains": conn.execute("SELECT count(*) FROM domains WHERE created_at >= %s AND created_at < %s",
+                                    (prev or datetime(1970, 1, 1, tzinfo=timezone.utc), started_at)).fetchone()[0],
+        "died": lst(ev.format(note="e.to_state", cond="e.kind='dns' AND e.from_state='ALIVE' "
+                                                     "AND e.to_state IN ('NXDOMAIN','NO_NS','SERVFAIL')"), run_id),
+        "revived": lst(ev.format(note="e.from_state", cond="e.kind='dns' AND e.to_state='ALIVE' "
+                                                         "AND e.from_state IN ('NXDOMAIN','NO_NS','SERVFAIL')"), run_id),
+        "freed": lst("""SELECT d.id, d.name, d.max_dr, d.avail_status FROM domains d
+                        WHERE d.avail_status IN ('AVAILABLE','PREMIUM') AND d.avail_changed_at >= %s""", started_at),
+        "soon": lst("""SELECT d.id, d.name, d.max_dr, to_char(d.avail_expires_at, 'YYYY-MM-DD') FROM domains d
+                       WHERE d.avail_status = 'SOON_FREE' AND d.avail_changed_at >= %s""", started_at),
+        "intercepted": lst(ev.format(note="e.from_state", cond="e.kind='availability' AND e.to_state='TAKEN' "
+                                                             "AND e.from_state IN ('AVAILABLE','PREMIUM','SOON_FREE')"),
+                           run_id),
+        "recommended": lst(ev.format(note="(e.details->>'score')", cond="e.kind='score' AND e.to_state='recommended'"),
+                           run_id),
+    }
 
 
 def funnel(conn: psycopg.Connection) -> list[dict]:

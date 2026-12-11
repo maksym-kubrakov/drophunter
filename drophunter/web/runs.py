@@ -71,7 +71,11 @@ def run_start(force_dns: str = Form(""), only_prefilter: str = Form(""), force_a
 
 
 def _ctx(db: Session, run: Run) -> dict:
-    return {"r": run, "s": run.stats or {}, "REASON_LABELS": REASON_LABELS, "is_active": run.status in ACTIVE}
+    prev = db.execute(text("""SELECT id, stats->'funnel' FROM runs WHERE id < :i AND status = 'done'
+                              AND stats ? 'funnel' ORDER BY id DESC LIMIT 1"""), {"i": run.id}).first()
+    prev_funnel = {f["key"]: f["n"] for f in (prev[1] or [])} if prev else {}
+    return {"r": run, "s": run.stats or {}, "REASON_LABELS": REASON_LABELS, "is_active": run.status in ACTIVE,
+            "prev_funnel": prev_funnel, "prev_id": prev[0] if prev else None}
 
 
 @router.get("/indicator", response_class=HTMLResponse)

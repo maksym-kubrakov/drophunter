@@ -47,7 +47,7 @@
     <th class="r">Кандидатів</th><th class="r">Пройшли префільтр</th><th class="r">Вільні</th></tr></thead>
   <tbody>
   {% for r in runs %}{% set s = r.stats or {} %}{% set st = s.get('stages', {}) %}
-    <tr><td><a href="/runs/{{ r.id }}">№{{ r.id }}</a></td><td>{{ r.started_at|dt }}</td>
+    <tr><td><a href="/runs/{{ r.id }}">№{{ r.id }}</a>{% if (r.params or {}).get("scheduled") %} <span title="За розкладом">⏰</span>{% endif %}</td><td>{{ r.started_at|dt }}</td>
       <td class="muted">{% if r.finished_at %}{{ duration(r.started_at, r.finished_at) }}{% elif r.status in ('running', 'queued', 'stopping') %}{{ duration(r.started_at) }}…{% else %}—{% endif %}</td>
       <td><span class="badge {{ RUN_STATUS[r.status][1] }}" {% if r.error %}title="{{ r.error }}"{% endif %}>{{ RUN_STATUS[r.status][0] }}</span>
         {% if (r.params or {}).get('only_prefilter') %}<small class="muted">лише префільтр</small>{% elif (r.params or {}).get('force_dns') %}<small class="muted">повний DNS</small>{% endif %}</td>

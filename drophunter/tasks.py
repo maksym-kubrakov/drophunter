@@ -87,3 +87,19 @@ def ahrefs_fetch(domain_ids: list[int]) -> None:
         scoring.rescore(conn, s, [r[0] for r in rows])
     with SessionLocal() as db:
         set_setting(db, "ahrefs.last_manual", result)
+
+
+@app.periodic(cron="*/10 * * * *", periodic_id="schedule_tick")
+@app.task(name="schedule_tick", queue="schedule", lock="schedule")
+def schedule_tick(timestamp: int) -> None:
+    """Раз на 10 хв: чи не час запланованого прогону."""
+    from drophunter import schedule
+    from drophunter.db import SessionLocal, pg_connect
+    from drophunter.settings_store import all_settings
+    with SessionLocal() as db:
+        s = all_settings(db)
+    with pg_connect() as conn:
+        conn.autocommit = True
+        rid = schedule.tick(conn, s)
+    if rid:
+        run_pipeline.defer(run_id=rid)

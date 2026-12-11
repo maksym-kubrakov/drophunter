@@ -17,7 +17,7 @@
     <a href="/" class="logo"><span class="logo-mark">D</span>DropHunter</a>
 
     <nav class="nav-group">
-      <a class="nav-link" href="/" {% if nav == 'dash' %}aria-current="page"{% endif %}><span class="nav-ico">◧</span>Огляд</a>
+      <a class="nav-link" href="/" {% if nav == 'dash' %}aria-current="page"{% endif %}><span class="nav-ico">◧</span>Огляд<span hx-get="/reminders/count" hx-trigger="load, every 60s" hx-swap="innerHTML" style="margin-left:auto"></span></a>
     </nav>
 
     <nav class="nav-group">

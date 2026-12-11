@@ -8,6 +8,8 @@
 <div class="run-head">
   <span class="badge big {{ RUN_STATUS[r.status][1] }}">{{ RUN_STATUS[r.status][0] }}</span>
   <span class="meta">тривалість: {{ duration(r.started_at, r.finished_at) }}</span>
+  {% if (r.params or {}).get('scheduled') %}<span class="badge muted">⏰ за розкладом</span>{% endif %}
+  {% if ah.get('auto_approved') %}<span class="badge muted" title="Прогноз у межах вашого ліміту автопідтвердження">Ahrefs підтверджено автоматично</span>{% endif %}
   {% if r.status in ('queued', 'running') %}
     <form method="post" action="/runs/{{ r.id }}/stop" class="inline"><button class="small ghost">⏸ Зупинити</button></form>
   {% elif r.status in ('paused', 'failed') %}
@@ -71,7 +73,8 @@
         'done': (ah.get('done', 0)|num ~ ' доменів · ' ~ ah.get('units', 0)|num ~ ' units'),
         'running': (ah.get('done', 0)|num ~ ' з ' ~ ah.get('total', 0)|num),
         'confirm': 'чекає вашого рішення', 'skipped': 'пропущено вами', 'nothing': 'нічого нового (кеш 30 днів)',
-        'no_key': 'ключ API не задано', 'budget': 'бюджет вичерпано', 'error': 'помилка'}.get(ahs, 'очікує')) }}
+        'no_key': 'ключ API не задано', 'budget': 'бюджет вичерпано', 'error': 'помилка',
+        'expired': 'не підтверджено вчасно'}.get(ahs, 'очікує')) }}
   {% endif %}
 </div>
 
@@ -87,8 +90,10 @@
   {% set av = a.states %}
   <div class="next-step">
     <div><div class="eyebrow">Готово</div>
-      <h3>{{ (av.get('AVAILABLE', 0) + av.get('PREMIUM', 0))|num }} вільних · {{ av.get('SOON_FREE', 0)|num }} скоро звільняться</h3>
-      <p>Вільні можна реєструвати (перед покупкою реєстратор покаже актуальну ціну). «Скоро звільняться» — у watchlist.
+      {% set fn = namespace(free=0, soon=0) %}{% for f in s.get('funnel', []) %}{% if f.key == 'available' %}{% set fn.free = f.n %}{% elif f.key == 'soon_free' %}{% set fn.soon = f.n %}{% endif %}{% endfor %}
+      <h3>{{ fn.free|num }} вільних · {{ fn.soon|num }} скоро звільняться</h3>
+      <p>У цьому прогоні перевірено доступність {{ a.get('done', 0)|num }} доменів (решта мають свіжий результат).
+        Вільні можна реєструвати (перед покупкою реєстратор покаже актуальну ціну). «Скоро звільняться» — у watchlist.
         {% if a.get('deferred') %}<br><b class="warn-text">{{ a.deferred|num }} відкладено</b> — сервіс на паузі через ліміт, перевіримо в наступному прогоні.{% endif %}</p></div>
     <a class="button" href="/domains?avail=free">Вільні домени →</a>
   </div>
@@ -111,7 +116,9 @@
         {% if ah.get('due') %}{{ ah.due|num }} доменів чекають на метрики.{% endif %}
         <a href="/settings#ahrefs">Додати ключ →</a></p>
     {% elif ahs == 'nothing' %}<p class="muted"><small>Нових вільних доменів немає, для решти метрики свіжі (кеш {{ 30 }} днів) — units не витрачено.</small></p>
-    {% elif ahs == 'skipped' %}<p class="muted"><small>Ви пропустили Ahrefs у цьому прогоні — units не витрачено.</small></p>
+    {% elif ahs == 'expired' %}<p class="muted"><small>Рішення щодо Ahrefs не надійшло вчасно — прогін закрито без Ahrefs, units не витрачено.
+        Ці домени запропонуються в наступному прогоні.</small></p>
+{% elif ahs == 'skipped' %}<p class="muted"><small>Ви пропустили Ahrefs у цьому прогоні — units не витрачено.</small></p>
     {% elif ahs == 'budget' %}<p class="msg warn">Бюджет units вичерпано — збільште в <a href="/settings#ahrefs">Налаштуваннях</a>.</p>
     {% elif ahs == 'error' %}<p class="msg err">{{ ah.error }}</p>{% endif %}
     {% if ah.get('total') %}
@@ -186,6 +193,28 @@
 </section>
 
 <section>
+  {% set df = s.get('diff') %}
+  {% if df %}
+  <div class="panel" id="diff">
+    <h3>Що змінилось{% if df.since %} з {{ df.since[:16]|replace('T', ' ') }}{% endif %}</h3>
+    {% set groups = [('recommended', '🟢 Нові рекомендовані', 'Скор пройшов поріг, ризиків немає'),
+                     ('freed', '🆕 Нові вільні', 'Реєстр щойно підтвердив, що вільний'),
+                     ('intercepted', '↩️ Перехоплені', 'Був вільний / у watchlist — тепер зайнятий'),
+                     ('soon', '⏳ Нові у watchlist', 'Не продовжені — стежимо'),
+                     ('died', '💀 Перестали працювати', 'DNS: ALIVE → мертвий (кандидати на дроп)'),
+                     ('revived', '♻ Ожили', 'DNS знову відповідає')] %}
+    {% set any = namespace(v=false) %}
+    {% for key, title, hint in groups if df.get(key, {}).get('n') %}{% set any.v = true %}
+      <details class="diff-group" {% if key in ('recommended', 'freed', 'intercepted') %}open{% endif %}>
+        <summary><b>{{ title }}</b> <span class="n">{{ df[key].n|num }}</span> <small class="muted">— {{ hint }}</small></summary>
+        <div class="diff-items">{% for it in df[key]['items'] %}<a class="chip" href="/domains/{{ it.id }}">{{ it.name }}{% if it.dr is not none %} <span class="n">DR {{ it.dr|num }}</span>{% endif %}</a>{% endfor %}
+          {% if df[key].n > df[key]['items']|length %}<span class="muted"><small>…і ще {{ (df[key].n - df[key]['items']|length)|num }}</small></span>{% endif %}</div>
+      </details>
+    {% endfor %}
+    {% if df.new_domains %}<p style="margin:.5rem 0 0"><small>📥 Нових доменів у всесвіті з минулого прогону: <b>{{ df.new_domains|num }}</b></small></p>{% endif %}
+    {% if not any.v and not df.new_domains %}<p class="muted"><small>Без змін — нічого не померло, не звільнилось і не перехоплено.</small></p>{% endif %}
+  </div>
+  {% endif %}
   {% if s.get('funnel') %}
   <div class="panel">
     <h3>Воронка</h3>
@@ -194,10 +223,12 @@
       <div class="funnel-row">
         <div class="funnel-label">{% if f.link %}<a href="{{ f.link }}">{{ f.label }}</a>{% else %}{{ f.label }}{% endif %}</div>
         <div class="funnel-bar"><span style="width: {{ [100, [0.6, 100 * f.n / top]|max]|min }}%"></span></div>
-        <div class="funnel-n">{{ f.n|num }}</div>
+        <div class="funnel-n">{{ f.n|num }}{% if f.key in prev_funnel and prev_funnel[f.key] != f.n %}{% set dlt = f.n - prev_funnel[f.key] %}
+          <span class="delta {{ 'up' if dlt > 0 else 'down' }}" title="Порівняно з прогоном №{{ prev_id }}">{{ '+' if dlt > 0 }}{{ dlt|num }}</span>{% endif %}</div>
       </div>
     {% endfor %}
-    <p class="muted" style="margin:.8rem 0 0"><small>Ширина смуги — частка від нормальних доменів. Це стан усього всесвіту після прогону.</small></p>
+    <p class="muted" style="margin:.8rem 0 0"><small>Ширина смуги — частка від нормальних доменів. Це стан усього всесвіту після прогону.
+      {% if prev_id %}Зелені/червоні числа — зміна порівняно з прогоном №{{ prev_id }}.{% endif %}</small></p>
   </div>
   {% endif %}
 </section>

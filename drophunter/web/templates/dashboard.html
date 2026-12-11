@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Огляд{% endblock %}
 {% block content %}
-<div class="page-head"><div><h2>Огляд</h2></div></div>
+<div class="page-head"><div><h2>Огляд</h2>
+  <p>{% if next_run %}⏰ Наступний автоматичний прогін: <b>{{ next_run.strftime('%d.%m %H:%M') }}</b> ({{ sched['schedule.tz'] }})
+     · <a href="/settings#schedule">розклад</a>{% else %}Прогони запускаються вручну — <a href="/runs">Прогін</a>{% endif %}</p></div></div>
 
 <div class="next-step">
   <div>
@@ -15,6 +17,23 @@
     <a class="button" href="{{ next.href }}">{{ next.label }} →</a>
   {% endif %}
 </div>
+
+{% if reminders %}
+<div class="reminders">
+  {% for r in reminders %}<a class="reminder {{ r.level }}" href="{{ r.href }}"><span class="ico">{{ r.ico }}</span><span>{{ r.text }}</span><span class="go">{{ r.go }} →</span></a>{% endfor %}
+</div>
+{% endif %}
+
+{% if last_diff %}{% set df = last_diff %}
+{% set parts = [('recommended', '🟢 рекомендованих'), ('freed', '🆕 вільних'), ('intercepted', '↩️ перехоплено'), ('soon', '⏳ у watchlist'), ('died', '💀 померло')] %}
+<div class="panel diff-strip">
+  <b>З останнього прогону (№{{ df.id }}):</b>
+  {% set shown = namespace(n=0) %}
+  {% for k, l in parts if df.get(k, {}).get('n') %}{% set shown.n = shown.n + 1 %}<a class="chip" href="/runs/{{ df.id }}#diff">+{{ df[k].n|num }} {{ l }}</a>{% endfor %}
+  {% if df.get('new_domains') %}<span class="chip">📥 +{{ df.new_domains|num }} доменів</span>{% endif %}
+  {% if not shown.n and not df.get('new_domains') %}<span class="muted">без змін</span>{% endif %}
+</div>
+{% endif %}
 
 <div class="cards">
   <a class="card" href="/domains?status=all"><span class="label">Доменів у всесвіті</span><span class="big">{{ d.domains_total|num }}</span>

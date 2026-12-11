@@ -178,6 +178,8 @@ def test_second_run_respects_ttl_and_logs_transitions(world):
                           WHERE d.name='alive-site.pl'""").fetchall()
     assert ev == [("ALIVE", "NXDOMAIN")]
     assert states(world)["alive-site.pl"][1] is True
+    diff = world.execute("SELECT stats->'diff' FROM runs WHERE id=%s", (rid,)).fetchone()[0]
+    assert diff["died"]["n"] == 1 and diff["died"]["items"][0]["name"] == "alive-site.pl"   # «що змінилось»
 
 
 def test_paused_service_defers_on_next_run_and_recheck_task(world):
@@ -345,3 +347,45 @@ def test_ahrefs_confirm_approve_and_budget(world, monkeypatch):
     finally:
         FakeAhrefs.code = 200
         world.execute("DELETE FROM settings WHERE key LIKE 'ahrefs.%'")
+
+
+
+def test_schedule_tick_starts_once_a_day_and_expires_confirm(world):
+    from datetime import datetime, timedelta, timezone
+
+    from drophunter import schedule
+    from drophunter.pipeline.run import run_pipeline
+    from drophunter.settings_store import DEFAULTS
+    s = {**DEFAULTS, "schedule.enabled": True, "schedule.time": "03:00", "schedule.tz": "UTC"}
+    day = datetime(2031, 5, 5, tzinfo=timezone.utc)           # майбутнє, щоб не перетнутись з іншими прогонами
+    assert schedule.tick(world, {**s, "schedule.enabled": False}, day + timedelta(hours=5)) is None
+    assert schedule.tick(world, s, day + timedelta(hours=2)) is None           # ще не час
+    rid = schedule.tick(world, s, day + timedelta(hours=5))
+    assert rid and schedule.tick(world, s, day + timedelta(hours=6)) is None    # не двічі за день
+    run_pipeline(rid)
+    st = world.execute("SELECT status, params, stats FROM runs WHERE id=%s", (rid,)).fetchone()
+    assert st[0] == "done" and st[1]["scheduled"] and "diff" in st[2]
+    # прогін, що чекає рішення щодо Ahrefs понад 20 год, закривається без Ahrefs і не блокує наступний день
+    world.execute("""UPDATE runs SET status='confirm', started_at=%s,
+                     stats = jsonb_set(stats, '{stages,ahrefs}', '{"status":"confirm"}') WHERE id=%s""",
+                  (day + timedelta(hours=5), rid))
+    rid2 = schedule.tick(world, s, day + timedelta(days=1, hours=5))
+    assert rid2 and rid2 != rid
+    st = world.execute("SELECT status, stats->'stages'->'ahrefs'->>'status' FROM runs WHERE id=%s", (rid,)).fetchone()
+    assert st == ("done", "expired")
+    world.execute("UPDATE runs SET status='done' WHERE id=%s", (rid2,))
+
+
+def test_reminders(world):
+    from drophunter import reminders
+    from drophunter.db import SessionLocal
+    world.execute("""UPDATE domains SET user_status='later', user_status_at=now() - interval '30 days'
+                     WHERE name='example-drop.pl'""")
+    try:
+        with SessionLocal() as db:
+            rem = reminders.build(db)
+        texts = " | ".join(r["text"] for r in rem)
+        assert "відкладених" in texts and "Розклад" not in texts   # прогони — лише за запитом, не нагадуємо
+        assert [r["level"] for r in rem] == sorted([r["level"] for r in rem], key=reminders.ORDER.get)
+    finally:
+        world.execute("UPDATE domains SET user_status=NULL, user_status_at=NULL WHERE name='example-drop.pl'")

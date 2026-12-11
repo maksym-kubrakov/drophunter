@@ -48,6 +48,12 @@ NUM_FIELDS = {
     "score.dr_inflated_rd": ("…при dofollow-донорах менше", int, 0, 100000),
     "score.pen_dr_inflated": ("…штраф", float, 0, 100),
     "score.pen_low_dofollow": ("Штраф: dofollow < 25% донорів", float, 0, 100),
+    "schedule.ahrefs_auto_units": ("Автопрогін: підтверджувати Ahrefs самому, якщо прогноз ≤, units (0 — завжди питати)", int, 0, 1_000_000),
+    "schedule.confirm_expire_hours": ("Прогін чекає рішення щодо Ahrefs не довше, годин", int, 1, 240),
+    "remind.watchlist_days": ("Нагадати, коли домен з watchlist звільняється протягом, днів", int, 0, 365),
+    "remind.later_days": ("«Відкласти» — нагадати через, днів", int, 1, 365),
+    "remind.working_days": ("«В роботі» довше, днів — нагадати", int, 1, 365),
+    "remind.ahrefs_budget_pct": ("Нагадати, коли витрачено ≥ % місячного бюджету Ahrefs", int, 1, 100),
 }
 
 
@@ -59,6 +65,7 @@ def _zones_list(text: str) -> list[str]:
 def settings_page(request: Request, db: Session = Depends(get_db), saved: int = 0):
     from drophunter.ahrefs import conf
     from drophunter.settings_store import get_setting
+    from drophunter import schedule
     s = all_settings(db)
     month_used = db.execute(text("""SELECT coalesce(sum(units), 0), count(*) FROM api_usage
                                     WHERE service='ahrefs' AND at >= date_trunc('month', now())""")).one()
@@ -71,7 +78,7 @@ def settings_page(request: Request, db: Session = Depends(get_db), saved: int = 
     by_geo = "\n".join(f"{g}: {', '.join(z)}" for g, z in sorted((s["prefilter.zones_by_geo"] or {}).items()))
     return templates.TemplateResponse(request, "settings.html", {
         "s": s, "fields": NUM_FIELDS, "defaults": DEFAULTS, "by_geo": by_geo, "saved": saved, "nav": "settings",
-        "ahrefs": ahrefs})
+        "ahrefs": ahrefs, "WEEKDAYS": schedule.WEEKDAYS, "next_run": schedule.next_run(s)})
 
 
 @router.post("")
@@ -97,6 +104,21 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
                 by_geo[g] = _zones_list(z)
     set_setting(db, "prefilter.zones_by_geo", by_geo)
     set_setting(db, "ahrefs.include_soon_free", form.get("ahrefs_include_soon_free") == "on")
+    set_setting(db, "schedule.enabled", form.get("schedule_enabled") == "on")
+    tm = str(form.get("schedule_time", "")).strip()
+    if re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", tm):
+        set_setting(db, "schedule.time", tm.zfill(5))
+    else:
+        errors.append("Час розкладу: формат ГГ:ХХ, напр. 04:00")
+    tz = str(form.get("schedule_tz", "")).strip()
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(tz)
+        set_setting(db, "schedule.tz", tz)
+    except Exception:  # noqa: BLE001
+        errors.append(f"Часовий пояс «{tz}» невідомий (приклад: Europe/Kyiv)")
+    days = sorted({int(x) for x in form.getlist("schedule_weekdays") if str(x).isdigit() and int(x) < 7})
+    set_setting(db, "schedule.weekdays", days)
     new_key = str(form.get("ahrefs_api_key", "")).strip()
     if form.get("ahrefs_clear_key") == "on":
         set_setting(db, "ahrefs.api_key", "")

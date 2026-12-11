@@ -35,6 +35,40 @@
 </div>
 
 <div class="grid2">
+<section class="panel" id="schedule">
+  <h3>Розклад</h3>
+  <label class="switch"><input type="checkbox" name="schedule_enabled" role="switch" {% if s['schedule.enabled'] %}checked{% endif %}>
+    Автоматичний прогін щодня</label>
+  <p class="muted"><small>{% if next_run %}Наступний: <b>{{ next_run.strftime('%d.%m.%Y %H:%M') }}</b>.{% endif %}
+    Прогін перевіряє лише те, у чого минув термін (живі DNS — раз на {{ s['dns.ttl_alive_days'] }} дн., мертві — раз на
+    {{ s['dns.ttl_dead_days'] }}, вільні й watchlist — щодня), тож щоденний прогін швидкий і безкоштовний.
+    Якщо комп'ютер спав у цей час — прогін почнеться, щойно він прокинеться і Docker запуститься.</small></p>
+  <div class="grid-2col">
+    <label>Час <input name="schedule_time" value="{{ s['schedule.time'] }}" placeholder="04:00" inputmode="numeric"></label>
+    <label>Часовий пояс <input name="schedule_tz" value="{{ s['schedule.tz'] }}" placeholder="Europe/Kyiv"></label>
+  </div>
+  <div class="seg">{% for d in WEEKDAYS %}<label><input type="checkbox" name="schedule_weekdays" value="{{ loop.index0 }}"
+    {% if loop.index0 in s['schedule.weekdays'] %}checked{% endif %}> {{ d }}</label>{% endfor %}</div>
+  {% for key, f in fields.items() if key.startswith('schedule.') %}
+    <label>{{ f[0] }} <input type="number" step="any" name="{{ key }}" value="{{ s[key] }}">
+      <small class="muted">за замовчуванням {{ defaults[key] }}</small></label>
+  {% endfor %}
+  <p class="muted"><small>Ahrefs у автопрогоні: за замовчуванням прогін зупиняється й чекає вашого рішення (нагадування на «Огляді»).
+    Якщо задати межу вище — дрібні пачки в її межах підтверджуватимуться самі; бюджети прогону й місяця діють завжди.</small></p>
+</section>
+<section class="panel" id="remind">
+  <h3>Нагадування</h3>
+  <p class="muted"><small>Показуються на «Огляді»; число біля пункту «Огляд» у меню — скільки з них важливі.</small></p>
+  {% for key, f in fields.items() if key.startswith('remind.') %}
+    <label>{{ f[0] }} <input type="number" step="any" name="{{ key }}" value="{{ s[key] }}">
+      <small class="muted">за замовчуванням {{ defaults[key] }}</small></label>
+  {% endfor %}
+  <label>Вигрузка джерела «застаріла» через, днів <input type="number" value="{{ s['sources.stale_days'] }}" disabled>
+    <small class="muted">змінюється на сторінці <a href="/sources">Джерела</a></small></label>
+</section>
+</div>
+
+<div class="grid2">
 <section class="panel" id="ahrefs">
   <h3>Ahrefs API</h3>
   {% if saved == 3 %}<p class="msg ok">Перевірено.</p>{% endif %}

@@ -30,6 +30,18 @@ DEFAULTS = {
     "ahrefs.budget_month": 10000,      # units на календарний місяць
     "ahrefs.cache_days": 30,           # метрики свіжіші за N днів не тягнемо вдруге
     "ahrefs.include_soon_free": False, # тягнути й «Скоро звільняться» (інакше лише вільні)
+    # --- Розклад (M5) ---
+    "schedule.enabled": False,
+    "schedule.time": "04:00",              # місцевий час
+    "schedule.tz": "Europe/Kyiv",
+    "schedule.weekdays": [0, 1, 2, 3, 4, 5, 6],   # 0 = понеділок
+    "schedule.ahrefs_auto_units": 0,       # автопрогін: підтверджувати Ahrefs самому, якщо прогноз ≤ N units (0 = завжди питати)
+    "schedule.confirm_expire_hours": 20,   # прогін, що чекає рішення довше, закривається без Ahrefs
+    # --- Нагадування (M5) ---
+    "remind.watchlist_days": 3,            # домен з watchlist звільняється протягом N днів
+    "remind.later_days": 14,               # «Відкласти» — нагадати через N днів
+    "remind.working_days": 7,              # «В роботі» довше N днів — купити чи відхилити?
+    "remind.ahrefs_budget_pct": 80,        # витрачено ≥ N% місячного бюджету Ahrefs
     # --- Скор 0–100: ваги складових (сума = 100) і пороги ---
     "score.w_dr": 30,             # DR (Ahrefs; без нього — DR з CSV)
     "score.w_rd": 30,             # dofollow-донори

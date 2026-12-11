@@ -105,12 +105,12 @@ SCOPE = ("d.norm_status = 'OK' AND (d.avail_status IS NOT NULL OR d.user_status 
          "OR d.ah_fetched_at IS NOT NULL)")
 
 
-def rescore(conn: psycopg.Connection, s: dict, ids: list[int] | None = None) -> int:
+def rescore(conn: psycopg.Connection, s: dict, ids: list[int] | None = None, run_id: int | None = None) -> int:
     """Перерахувати скор і плашки (дешево: без зовнішніх запитів)."""
     where = SCOPE + (" AND d.id = ANY(%(ids)s)" if ids is not None else "")
     rows = conn.execute(f"""
         SELECT d.id, d.max_dr, d.ah_dr, d.ah_refdomains, d.ah_refdomains_dofollow, d.ah_traffic,
-               d.ah_linked_domains, d.ah_fetched_at, d.avail_status, d.avail_expires_at, d.prefilter_reasons,
+               d.ah_linked_domains, d.ah_fetched_at, d.avail_status, d.avail_expires_at, d.prefilter_reasons, d.badges,
                (SELECT count(DISTINCT coalesce('g' || s.group_id, 's' || s.id))
                   FROM links l JOIN sources s ON s.id = l.source_id WHERE l.domain_id = d.id) AS networks,
                (SELECT 'DNS: ' || e.from_state || ' → ' || e.to_state || ' ' || to_char(e.at, 'YYYY-MM-DD')
@@ -127,7 +127,7 @@ def rescore(conn: psycopg.Connection, s: dict, ids: list[int] | None = None) -> 
         FROM domains d WHERE {where}""",
         {"ids": ids}).fetchall()
     cols = ["id", "max_dr", "ah_dr", "ah_refdomains", "ah_refdomains_dofollow", "ah_traffic", "ah_linked_domains",
-            "ah_fetched_at", "avail_status", "avail_expires_at", "prefilter_reasons", "networks", "dns_died",
+            "ah_fetched_at", "avail_status", "avail_expires_at", "prefilter_reasons", "old_badges", "networks", "dns_died",
             "freed_at", "taken_ev"]
     now = datetime.now(timezone.utc)
     with conn.transaction():
@@ -141,4 +141,10 @@ def rescore(conn: psycopg.Connection, s: dict, ids: list[int] | None = None) -> 
             score, parts, badges, why = compute(d, s)
             conn.execute("""UPDATE domains SET score=%s, score_parts=%s, badges=%s, badge_why=%s, scored_at=%s
                             WHERE id=%s""", (score, Jsonb(parts), badges, Jsonb(why), now, d["id"]))
+            old = set(d["old_badges"] or [])
+            for b in ("recommended", "risky"):          # історія: коли домен став рекомендованим / ризикованим
+                if b in badges and b not in old:
+                    conn.execute("""INSERT INTO domain_events (domain_id, kind, from_state, to_state, run_id, details)
+                                    VALUES (%s, 'score', NULL, %s, %s, %s)""",
+                                 (d["id"], b, run_id, Jsonb({"score": score})))
     return len(rows)
