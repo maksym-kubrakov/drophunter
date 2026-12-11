@@ -40,6 +40,9 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
         "uploads_ready": q("SELECT count(*) FROM uploads WHERE status='ready'").scalar(),
         "uploads_busy": q("SELECT count(*) FROM uploads WHERE status IN ('analyzing','importing')").scalar(),
         "dns_never": q("SELECT count(*) FROM domains WHERE norm_status='OK' AND dns_state IS NULL").scalar(),
+        "avail_free": q("SELECT count(*) FROM domains WHERE avail_status IN ('AVAILABLE','PREMIUM')").scalar(),
+        "avail_soon": q("SELECT count(*) FROM domains WHERE avail_status='SOON_FREE'").scalar(),
+        "avail_never": q("SELECT count(*) FROM domains WHERE prefilter_state='PASS' AND avail_checked_at IS NULL").scalar(),
         "jobs": dict(q("SELECT status::text, count(*) FROM procrastinate_jobs "
                        "WHERE status IN ('todo','doing','failed') GROUP BY 1").all()),
     }
@@ -70,7 +73,19 @@ def next_step(d: dict) -> dict:
         return {"title": f"{n(d['dns_never'])} доменів ще не перевірені",
                 "text": "Прогін перевірить DNS, знайде кандидатів на «вільний» і відсіє сміття. Безкоштовно.",
                 "post": "/runs", "label": "Запустити прогін"}
+    if d["avail_never"]:
+        return {"title": f"{n(d['avail_never'])} доменів чекають перевірки доступності",
+                "text": "Прогін спитає реєстр кожної зони, чи можна їх зареєструвати.",
+                "post": "/runs", "label": "Запустити прогін"}
+    if d["avail_free"]:
+        return {"title": f"{n(d['avail_free'])} доменів вільні для реєстрації",
+                "text": "Реєстр підтвердив, що вони не зареєстровані. Перегляньте список і оцініть кращі "
+                        "(Ahrefs-метрики й скор — етап M4).",
+                "href": "/domains?avail=free", "label": "Вільні домени"}
+    if d["avail_soon"]:
+        return {"title": f"{n(d['avail_soon'])} доменів скоро звільняться",
+                "text": "Вільних зараз немає, але ці не продовжені — стежимо в watchlist.",
+                "href": "/watchlist", "label": "Watchlist"}
     return {"title": f"{n(d['pf_pass'])} доменів пройшли префільтр",
-            "text": "Це кандидати для перевірки доступності (етап M3). Перегляньте список і приберіть сміття "
-                    "через спам-словник.",
-            "href": "/domains?pf=PASS", "label": "Переглянути"}
+            "text": "Вільних серед них поки немає. Додайте свіжі вигрузки — що більше джерел, то більше знахідок.",
+            "href": "/uploads", "label": "Завантажити CSV"}

@@ -11,3 +11,4 @@ publicsuffixlist==1.1.2.20261209
 idna==3.22
 PyYAML==6.0.4
 dnspython==2.9.2
+httpx==0.29.0

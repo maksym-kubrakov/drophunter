@@ -1,0 +1,61 @@
+Domain Name: nofile.io
+Registry Domain ID: REDACTED
+Registrar WHOIS Server: whois.dynadot.com
+Registrar URL: http://dynadot.com
+Updated Date: 2026-11-06T11:55:09Z
+Creation Date: 2016-11-25T00:58:32Z
+Registry Expiry Date: 2027-11-25T00:58:32Z
+Registrar: Dynadot Inc
+Registrar IANA ID: 472
+Registrar Abuse Contact Email: abuse@dynadot.com
+Registrar Abuse Contact Phone: +1.6502620100
+Domain Status: serverHold https://icann.org/epp#serverHold
+Domain Status: clientTransferProhibited https://icann.org/epp#clientTransferProhibited
+Registry Registrant ID: REDACTED
+Registrant Name: REDACTED
+Registrant Organization: 
+Registrant Street: REDACTED
+Registrant City: REDACTED
+Registrant State/Province: California
+Registrant Postal Code: REDACTED
+Registrant Country: US
+Registrant Phone: REDACTED
+Registrant Phone Ext: REDACTED
+Registrant Fax: REDACTED
+Registrant Fax Ext: REDACTED
+Registrant Email: REDACTED
+Registry Admin ID: REDACTED
+Admin Name: REDACTED
+Admin Organization: REDACTED
+Admin Street: REDACTED
+Admin City: REDACTED
+Admin State/Province: REDACTED
+Admin Postal Code: REDACTED
+Admin Country: REDACTED
+Admin Phone: REDACTED
+Admin Phone Ext: REDACTED
+Admin Fax: REDACTED
+Admin Fax Ext: REDACTED
+Admin Email: REDACTED
+Registry Tech ID: REDACTED
+Tech Name: REDACTED
+Tech Organization: REDACTED
+Tech Street: REDACTED
+Tech City: REDACTED
+Tech State/Province: REDACTED
+Tech Postal Code: REDACTED
+Tech Country: REDACTED
+Tech Phone: REDACTED
+Tech Phone Ext: REDACTED
+Tech Fax: REDACTED
+Tech Fax Ext: REDACTED
+Tech Email: REDACTED
+Name Server: ns1.parklogic.com
+Name Server: ns2.parklogic.com
+DNSSEC: unsigned
+Registrant Additional Email: REDACTED
+Admin Additional Email: REDACTED
+Tech Additional Email: REDACTED
+URL of the ICANN Whois Inaccuracy Complaint Form: https://icann.org/wicf/
+>>> Last update of WHOIS database: 2026-12-11T15:22:47Z <<<
+

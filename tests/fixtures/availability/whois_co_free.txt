@@ -1,0 +1,4 @@
+The queried object does not exist: DOMAIN NOT FOUND
+
+>>> Last update of WHOIS database: 2026-12-11T15:21:08.0Z <<<
+

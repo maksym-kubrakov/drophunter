@@ -1,0 +1,37 @@
+<section class="panel" id="avail-panel" {% if pending %}hx-get="/domains/{{ d.id }}/avail?since={{ pending_since|urlencode }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <div class="panel-head">
+    <h3>Доступність</h3>
+    {% if d.norm_status == 'OK' %}
+    <button class="small ghost" hx-post="/domains/{{ d.id }}/recheck" hx-target="#avail-panel" hx-swap="outerHTML"
+            {% if pending %}disabled{% endif %}>{% if pending %}Перевіряю…{% else %}↻ Перевірити ще раз зараз{% endif %}</button>
+    {% endif %}
+  </div>
+  {% if pending %}<p class="msg info">Запит до реєстру поставлено в чергу — результат з'явиться тут за кілька секунд
+    (для .pl може бути довше: NASK пускає повільно).</p>{% endif %}
+  {% if d.avail_status %}
+    <p><span class="badge big {{ AVAIL_STATUS[d.avail_status][1] }}">{{ AVAIL_STATUS[d.avail_status][0] }}</span></p>
+    <p>{{ d.avail_detail }}</p>
+    <table class="kv">
+      <tr><th>Джерело</th><td><code>{{ d.avail_source }}</code></td></tr>
+      {% if d.avail_expires_at %}<tr><th>Реєстрація до</th><td>{{ d.avail_expires_at|dt('%Y-%m-%d') }}
+        {% set left = -days_since(d.avail_expires_at) %}{% if left >= 0 %}<span class="muted">(через {{ left }} дн.)</span>{% else %}<span class="warn-text">(минула {{ -left }} дн. тому)</span>{% endif %}</td></tr>{% endif %}
+      {% if d.avail_registry_status %}<tr><th>Статуси реєстру</th><td>{{ d.avail_registry_status|join(', ') }}</td></tr>{% endif %}
+      <tr><th>Перевірено</th><td>{{ d.avail_checked_at|dt }}{% if d.avail_changed_at and d.avail_changed_at != d.avail_checked_at %} · статус змінився {{ d.avail_changed_at|dt }}{% endif %}</td></tr>
+    </table>
+    {% if d.avail_status in ('AVAILABLE', 'PREMIUM') %}
+      <p class="muted" style="margin:.7rem 0 0"><small>Перед покупкою перевірте ще раз у реєстратора — статус міг змінитись після перевірки.</small></p>
+    {% endif %}
+  {% elif d.prefilter_state == 'PASS' %}
+    <p class="muted">Ще не перевірялась — перевірка йде в прогоні після префільтра, або натисніть «Перевірити ще раз зараз».</p>
+  {% else %}
+    <p class="muted">Перевіряється лише для доменів, що пройшли префільтр. Можна перевірити вручну кнопкою вище.</p>
+  {% endif %}
+  {% if checks %}
+  <details style="margin:.8rem 0 0"><summary><small>Сирі відповіді реєстрів ({{ checks|length }})</small></summary>
+    {% for c in checks %}
+      <p style="margin:.6rem 0 .2rem"><small><b>{{ c.at|dt }}</b> · <code>{{ c.service }}</code> → {{ c.status }}{% if c.http_code %} · HTTP {{ c.http_code }}{% endif %}</small></p>
+      {% if c.raw %}<pre class="raw">{{ c.raw }}</pre>{% endif %}
+    {% endfor %}
+  </details>
+  {% endif %}
+</section>

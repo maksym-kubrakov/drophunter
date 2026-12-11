@@ -3,6 +3,7 @@
 import asyncio
 import os
 import threading
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -72,6 +73,41 @@ def world(tmp_path_factory, fake_dns):
     conn.close()
 
 
+class FakeRegistryNet:
+    """Фейкові реєстри для етапу доступності: без жодного запиту в інтернет."""
+    NASK = "https://rdap.dns.pl/domain/"
+    REPLIES = {
+        NASK + "example-drop.pl": (404, '{"errorCode":404}', {}),                      # вільний
+        # зареєстрований, без DNS, термін спливає за 10 днів → «скоро звільниться»
+        NASK + "slotsguide.pl": (200, '{"events":[{"eventAction":"expiration","eventDate":"%s"}]}' % (
+            (datetime.now(timezone.utc) + timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")), {}),
+        NASK + "multi-src.pl": (429, "", {"retry-after": "3600"}),                     # ліміт → відкласти
+    }
+    calls: list = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+    async def get(self, url):
+        from drophunter.availability.net import HttpReply
+        FakeRegistryNet.calls.append(url)
+        code, text, headers = self.REPLIES.get(url, (500, "no fixture", {}))
+        return HttpReply(code, text, headers)
+
+    async def whois(self, server, query):
+        raise ConnectionError("whois у тестах вимкнено")
+
+
+@pytest.fixture(autouse=True)
+def fake_registries(monkeypatch):
+    from drophunter.availability import runner
+    monkeypatch.setattr(runner, "NET_FACTORY", FakeRegistryNet)
+    FakeRegistryNet.calls = []
+
+
 def new_run(conn, **params):
     from psycopg.types.json import Jsonb
     return conn.execute("INSERT INTO runs (kind, status, params, stats) VALUES ('pipeline','queued',%s,'{}') RETURNING id",
@@ -109,7 +145,22 @@ def test_full_run(world, monkeypatch):
     # .tk — wildcard-зона у фейковому DNS: домен ALIVE, але DNS неінформативний → кандидат (а далі кошик за зоною)
     assert st["x.tk"][1] is True and st["x.tk"][2] == "BIN"
     assert "tk" in stats["stages"]["dns"]["wildcard_zones"]
-    assert stats["funnel"][-1]["n"] == 3   # example-drop, slotsguide, multi-src
+    funnel = {f["key"]: f["n"] for f in stats["funnel"]}
+    assert funnel["passed"] == 3   # example-drop, slotsguide, multi-src
+    # --- доступність (M3) ---
+    av = {n: (s, d) for n, s, d in world.execute(
+        "SELECT name, avail_status, avail_detail FROM domains WHERE prefilter_state='PASS'")}
+    assert av["example-drop.pl"][0] == "AVAILABLE"
+    assert av["slotsguide.pl"][0] == "SOON_FREE"        # зареєстрований, але NXDOMAIN → watchlist
+    assert av["multi-src.pl"][0] is None                # NASK на паузі → відкладено, не вгадано
+    a = stats["stages"]["avail"]
+    assert a["deferred"] == 1 and a["states"] == {"AVAILABLE": 1, "SOON_FREE": 1}
+    assert funnel["available"] == 1 and funnel["soon_free"] == 1
+    paused = world.execute("SELECT open_until > now() FROM service_state WHERE service='nask_rdap'").fetchone()
+    assert paused == (True,)                            # пауза пережила б рестарт: вона в БД
+    raw = world.execute("""SELECT count(*) FROM avail_checks c JOIN domains d ON d.id=c.domain_id
+                           WHERE d.name='example-drop.pl'""").fetchone()[0]
+    assert raw == 1
 
 
 def test_second_run_respects_ttl_and_logs_transitions(world):
@@ -127,6 +178,39 @@ def test_second_run_respects_ttl_and_logs_transitions(world):
                           WHERE d.name='alive-site.pl'""").fetchall()
     assert ev == [("ALIVE", "NXDOMAIN")]
     assert states(world)["alive-site.pl"][1] is True
+
+
+def test_paused_service_defers_on_next_run_and_recheck_task(world):
+    from drophunter.availability import runner
+    from drophunter.pipeline.run import run_pipeline
+    # NASK ще на паузі (з попереднього тесту) → наступний прогін не робить жодного запиту до нього
+    FakeRegistryNet.calls = []
+    rid = new_run(world, only_avail=True)
+    run_pipeline(rid)
+    st = world.execute("SELECT status, stats FROM runs WHERE id=%s", (rid,)).fetchone()
+    a = st[1]["stages"]["avail"]
+    assert st[0] == "done" and a["deferred"] >= 1 and a["done"] == 0   # усі .pl відкладено, нічого не вгадано
+    assert FakeRegistryNet.calls == []
+    # зняли паузу вручну → «Перевірити ще раз зараз» для одного домену
+    world.execute("UPDATE service_state SET open_until=NULL, failures=0 WHERE service='nask_rdap'")
+    FakeRegistryNet.REPLIES[FakeRegistryNet.NASK + "multi-src.pl"] = (404, "{}", {})
+    did = world.execute("SELECT id FROM domains WHERE name='multi-src.pl'").fetchone()[0]
+    runner.check_ids(world, [did])
+    assert world.execute("SELECT avail_status FROM domains WHERE id=%s", (did,)).fetchone()[0] == "AVAILABLE"
+
+
+def test_nask_deleted_list_marks_matches(world, fixtures_dir):
+    from drophunter.availability import nask_list
+    stamp, names = nask_list.parse(fixtures_dir.joinpath("availability/nask_deleted_sample.txt").read_text())
+    assert stamp.startswith("2026-12-11") and "1hnat.pl" in names and "2027jacekmuranski.com.pl" in names
+    FakeRegistryNet.REPLIES[nask_list.URL] = (200, "2026-12-12 08:00:00 CET\n\nexample-drop.pl\nnot-ours.pl\n", {})
+    res = nask_list.fetch_and_apply(world)
+    assert res["count"] == 2 and res["matched"] == 1
+    ev = world.execute("""SELECT to_state FROM domain_events e JOIN domains d ON d.id=e.domain_id
+                          WHERE d.name='example-drop.pl' AND e.kind='nask_deleted'""").fetchall()
+    assert ev == [("DELETED",)]
+    # той самий список удруге — без дублів
+    assert nask_list.fetch_and_apply(world)["matched_ids"] == []
 
 
 def test_controls_fail_stops_run(world):

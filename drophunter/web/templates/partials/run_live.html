@@ -1,7 +1,8 @@
 <div id="run-live" {% if is_active %}hx-get="/runs/{{ r.id }}/live" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
 {% set st = s.get('stages', {}) %}
 {% set d = st.get('dns', {}) %}{% set c = st.get('candidates', {}) %}{% set p = st.get('prefilter', {}) %}
-{% set only_pf = (r.params or {}).get('only_prefilter') %}
+{% set only_pf = (r.params or {}).get('only_prefilter') %}{% set only_av = (r.params or {}).get('only_avail') %}
+{% set a = st.get('avail', {}) %}
 
 <div class="run-head">
   <span class="badge big {{ RUN_STATUS[r.status][1] }}">{{ RUN_STATUS[r.status][0] }}</span>
@@ -22,16 +23,37 @@
     <div><b>{{ title }}</b><small>{{ sub }}</small></div></div>
 {% endmacro %}
 <div class="stepper">
-  {% if only_pf %}
-    <div class="step"><span class="dot">–</span><div><b>DNS</b><small>пропущено (лише префільтр)</small></div></div>
+  {% if only_pf or only_av %}
+    <div class="step"><span class="dot">–</span><div><b>DNS</b><small>пропущено</small></div></div>
   {% else %}
     {{ step(1, 'DNS', d, (d.done|num ~ ' з ' ~ d.total|num) if d.get('total') is not none else {'controls': 'контрольні домени…', 'wildcards': 'wildcard-зони…'}.get(d.get('status'), 'очікує')) }}
   {% endif %}
+  {% if only_av %}
+    <div class="step"><span class="dot">–</span><div><b>Кандидати</b><small>пропущено</small></div></div>
+    <div class="step"><span class="dot">–</span><div><b>Префільтр</b><small>пропущено</small></div></div>
+  {% else %}
   {{ step(2, 'Кандидати', c, (c.get('candidates')|num ~ ' на «вільний»') if c.get('status') == 'done' else 'очікує') }}
   {{ step(3, 'Префільтр', p, (p.get('states', {}).get('PASS', 0)|num ~ ' пройшли') if p.get('status') == 'done' else 'очікує') }}
+  {% endif %}
+  {% if only_pf %}
+    <div class="step"><span class="dot">–</span><div><b>Доступність</b><small>пропущено</small></div></div>
+  {% else %}
+  {% set av = a.get('states', {}) %}
+  {{ step(4, 'Доступність', a, ((av.get('AVAILABLE', 0) + av.get('PREMIUM', 0))|num ~ ' вільних') if a.get('status') == 'done'
+          else ((a.get('done', 0)|num ~ ' з ' ~ a.get('total', 0)|num) if a else 'очікує')) }}
+  {% endif %}
 </div>
 
-{% if r.status == 'done' and p.get('states') %}
+{% if r.status == 'done' and a.get('states') %}
+  {% set av = a.states %}
+  <div class="next-step">
+    <div><div class="eyebrow">Готово</div>
+      <h3>{{ (av.get('AVAILABLE', 0) + av.get('PREMIUM', 0))|num }} вільних · {{ av.get('SOON_FREE', 0)|num }} скоро звільняться</h3>
+      <p>Вільні можна реєструвати (перед покупкою реєстратор покаже актуальну ціну). «Скоро звільняться» — у watchlist.
+        {% if a.get('deferred') %}<br><b class="warn-text">{{ a.deferred|num }} відкладено</b> — сервіс на паузі через ліміт, перевіримо в наступному прогоні.{% endif %}</p></div>
+    <a class="button" href="/domains?avail=free">Вільні домени →</a>
+  </div>
+{% elif r.status == 'done' and p.get('states') %}
   <div class="next-step">
     <div><div class="eyebrow">Готово</div>
       <h3>{{ p.states.get('PASS', 0)|num }} доменів пройшли префільтр</h3>
@@ -42,7 +64,28 @@
 
 <div class="grid2">
 <section>
-  {% if not only_pf %}
+  {% if a %}
+  <div class="panel">
+    <h3>Доступність</h3>
+    {% if a.get('total') %}
+      <progress value="{{ a.get('done', 0) + a.get('deferred', 0) }}" max="{{ a.total }}"></progress>
+      <div class="progress-line"><span>{{ a.get('done', 0)|num }} з {{ a.total|num }}{% if a.get('deferred') %} · відкладено {{ a.deferred|num }}{% endif %}</span>
+        <span>{{ '%.0f'|format(100 * (a.get('done', 0) + a.get('deferred', 0)) / a.total) }}%</span></div>
+    {% elif a.get('status') == 'done' %}<p class="muted"><small>Усі домени мають свіжий результат — перевіряти нічого.</small></p>{% endif %}
+    {% if a.get('states') %}
+    <table class="kv" style="margin-top:.8rem">{% for k in ['AVAILABLE', 'PREMIUM', 'SOON_FREE', 'TAKEN', 'RESERVED', 'UNKNOWN'] if a.states.get(k) %}
+      <tr><th><span class="badge {{ AVAIL_STATUS[k][1] }}">{{ AVAIL_STATUS[k][0] }}</span></th><td class="r">{{ a.states[k]|num }}</td></tr>{% endfor %}</table>
+    {% endif %}
+    {% if a.get('groups') %}
+    <h4>По реєстрах</h4>
+    <table class="kv">{% for g, v in a.groups|dictsort %}
+      <tr><th><code>{{ g }}</code>{% if v.paused_until %} <span class="badge busy">пауза до {{ v.paused_until[11:16] }} UTC</span>{% endif %}</th>
+        <td class="r">{{ v.done|num }} / {{ v.total|num }}{% if v.deferred %} <span class="warn-text">· відкл. {{ v.deferred|num }}</span>{% endif %}</td></tr>{% endfor %}</table>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if not only_pf and not only_av %}
   <div class="panel">
     <h3>DNS</h3>
     {% if d.get('total') is not none %}

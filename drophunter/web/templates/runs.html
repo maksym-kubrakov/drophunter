@@ -3,7 +3,8 @@
 {% block content %}
 <div class="page-head">
   <div><h2>Прогін</h2>
-    <p>Прогін проводить усі домени через безкоштовні етапи: <b>DNS</b> → <b>кандидати</b> на «вільний» → <b>префільтр</b> (зони, DR, спам).
+    <p>Прогін проводить усі домени через безкоштовні етапи: <b>DNS</b> → <b>кандидати</b> на «вільний» → <b>префільтр</b> (зони, DR, спам)
+      → <b>доступність</b> (питаємо реєстр кожної зони).
       Уже перевірене повторно не перевіряється, доки не мине термін (налаштовується).</p></div>
 </div>
 
@@ -20,7 +21,8 @@
       <h3>Новий прогін</h3>
       <p class="muted" style="margin:.3rem 0 0">
         {% if due.never %}Нових доменів (ще не перевірялись): <b class="ok-text">{{ due.never|num }}</b>. {% endif %}
-        Уже перевірених: <b>{{ due.checked|num }}</b> — з них повторно підуть лише ті, у кого минув термін.</p>
+        Уже перевірених: <b>{{ due.checked|num }}</b> — з них повторно підуть лише ті, у кого минув термін.
+        {% if avail_due.never %}<br>Доступність ще не перевірена для <b class="ok-text">{{ avail_due.never|num }}</b> доменів, що пройшли префільтр.{% endif %}</p>
     </div>
     <button type="submit">▶ Запустити прогін</button>
   </div>
@@ -29,7 +31,11 @@
     <label class="check"><input type="checkbox" name="force_dns">
       <span>Перевірити DNS для всіх доменів заново<small>Ігнорує терміни. Для 400 тис. доменів — близько 10 хв.</small></span></label>
     <label class="check"><input type="checkbox" name="only_prefilter">
-      <span>Лише переграти префільтр, без DNS<small>Секунди. Корисно після зміни спам-словника або порогів у налаштуваннях.</small></span></label>
+      <span>Лише переграти префільтр, без DNS і доступності<small>Секунди. Корисно після зміни спам-словника або порогів у налаштуваннях.</small></span></label>
+    <label class="check"><input type="checkbox" name="only_avail">
+      <span>Лише перевірити доступність<small>Без DNS і префільтра — для тих, що вже пройшли префільтр і в кого минув термін.</small></span></label>
+    <label class="check"><input type="checkbox" name="force_avail">
+      <span>Перевірити доступність заново для всіх<small>Ігнорує терміни. .pl іде повільно (NASK пускає ~1 запит на 2 с).</small></span></label>
   </details>
 </form>
 {% endif %}
@@ -38,7 +44,7 @@
 <div class="table-wrap">
 <table class="compact">
   <thead><tr><th>№</th><th>Початок</th><th>Тривалість</th><th>Статус</th><th class="r">DNS перевірено</th>
-    <th class="r">Кандидатів</th><th class="r">Пройшли префільтр</th></tr></thead>
+    <th class="r">Кандидатів</th><th class="r">Пройшли префільтр</th><th class="r">Вільні</th></tr></thead>
   <tbody>
   {% for r in runs %}{% set s = r.stats or {} %}{% set st = s.get('stages', {}) %}
     <tr><td><a href="/runs/{{ r.id }}">№{{ r.id }}</a></td><td>{{ r.started_at|dt }}</td>
@@ -47,8 +53,32 @@
         {% if (r.params or {}).get('only_prefilter') %}<small class="muted">лише префільтр</small>{% elif (r.params or {}).get('force_dns') %}<small class="muted">повний DNS</small>{% endif %}</td>
       <td class="r">{{ st.get('dns', {}).get('done')|num }}</td>
       <td class="r">{{ st.get('candidates', {}).get('candidates')|num }}</td>
-      <td class="r"><a href="/domains?pf=PASS"><b>{{ st.get('prefilter', {}).get('states', {}).get('PASS')|num }}</b></a></td></tr>
-  {% else %}<tr><td colspan="7" class="empty">Прогонів ще не було.</td></tr>{% endfor %}
+      <td class="r">{{ st.get('prefilter', {}).get('states', {}).get('PASS')|num }}</td>
+      {% set av = st.get('avail', {}).get('states', {}) %}
+      <td class="r">{% if st.get('avail') %}<a href="/domains?avail=free"><b class="ok-text">{{ (av.get('AVAILABLE', 0) + av.get('PREMIUM', 0))|num }}</b></a>{% else %}—{% endif %}</td></tr>
+  {% else %}<tr><td colspan="8" class="empty">Прогонів ще не було.</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h3 id="services">Зовнішні сервіси</h3>
+<p class="muted" style="margin-top:-.4rem"><small>Ліміти кожного реєстру — у <code>config/availability.yaml</code>. Після 429 («забагато запитів»)
+  сервіс сам стає на паузу (з урахуванням Retry-After), домени відкладаються до наступного прогону — нічого не вгадується.</small></p>
+<div class="table-wrap">
+<table class="compact">
+  <thead><tr><th>Сервіс</th><th>Стан</th><th class="r">Запитів</th><th class="r">429 / 503</th><th>Остання вдала</th><th>Остання помилка</th><th></th></tr></thead>
+  <tbody>
+  {% for v in services %}
+    <tr><td><code>{{ v.service }}</code></td>
+      <td>{% if v.paused %}<span class="badge busy" title="{{ v.last_error }}">Пауза до {{ v.open_until|dt('%H:%M') }}</span>
+          {% elif v.failures %}<span class="badge err">Помилки ({{ v.failures }})</span>
+          {% else %}<span class="badge done">Працює</span>{% endif %}</td>
+      <td class="r">{{ v.requests_total|num }}</td><td class="r">{{ v.throttled_total|num }}</td>
+      <td class="muted">{{ v.last_ok_at|dt }}</td>
+      <td class="wrap"><small class="muted">{% if v.last_error %}{{ v.last_fail_at|dt }} · {{ v.last_error }}{% endif %}</small></td>
+      <td>{% if v.paused or v.failures %}<form method="post" action="/runs/services/reset" class="inline">
+        <input type="hidden" name="service" value="{{ v.service }}"><button class="small ghost">Зняти паузу</button></form>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="7" class="empty">Сервіси ще не використовувались.</td></tr>{% endfor %}
   </tbody>
 </table>
 </div>

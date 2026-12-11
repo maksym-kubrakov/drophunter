@@ -18,13 +18,23 @@ SORTS = {
     "sources": "d.sources_count DESC, d.max_dr DESC NULLS LAST, d.name",
     "name": "d.name",
     "new": "d.id DESC",
+    "expires": "d.avail_expires_at ASC NULLS LAST, d.max_dr DESC NULLS LAST",
+}
+AVAIL_FILTERS = {
+    "free": "d.avail_status IN ('AVAILABLE','PREMIUM')",
+    "soon": "d.avail_status = 'SOON_FREE'",
+    "taken": "d.avail_status = 'TAKEN'",
+    "reserved": "d.avail_status = 'RESERVED'",
+    "unknown": "d.avail_status = 'UNKNOWN'",
+    "checked": "d.avail_status IS NOT NULL",
+    "unchecked": "d.avail_status IS NULL AND d.prefilter_state = 'PASS'",
 }
 
 
 @router.get("", response_class=HTMLResponse)
 def domains_page(request: Request, q: str = "", status: str = "OK", zone: str = "", min_dr: str = "",
                  min_sources: str = "", source_id: str = "", sort: str = "dr", page: int = 1,
-                 dns: str = "", pf: str = "", reason: str = "",
+                 dns: str = "", pf: str = "", reason: str = "", avail: str = "",
                  db: Session = Depends(get_db)):
     where, params = ["TRUE"], {}
     if dns == "checked":
@@ -43,6 +53,8 @@ def domains_page(request: Request, q: str = "", status: str = "OK", zone: str = 
         params["pf"] = pf
     elif pf == "all":
         where.append("d.prefilter_state IS NOT NULL")
+    if avail in AVAIL_FILTERS:
+        where.append(AVAIL_FILTERS[avail])
     if reason and reason.isidentifier():
         where.append("EXISTS (SELECT 1 FROM unnest(d.prefilter_reasons) r WHERE r LIKE :reason)")
         params["reason"] = f"{reason}|%"
@@ -70,7 +82,8 @@ def domains_page(request: Request, q: str = "", status: str = "OK", zone: str = 
     rows = db.execute(text(
         f"SELECT d.id, d.name, d.unicode_name, d.suffix, d.norm_status, d.norm_reason, d.max_dr, "
         f"d.sources_count, d.created_at, d.dns_state, d.dns_checked_at, d.dns_candidate, "
-        f"d.prefilter_state, d.prefilter_reasons FROM domains d WHERE {w} ORDER BY {SORTS.get(sort, SORTS['dr'])} "
+        f"d.prefilter_state, d.prefilter_reasons, d.avail_status, d.avail_detail, d.avail_checked_at, "
+        f"d.avail_expires_at FROM domains d WHERE {w} ORDER BY {SORTS.get(sort, SORTS['dr'])} "
         f"LIMIT {PAGE} OFFSET :off"), {**params, "off": (page - 1) * PAGE}).all()
     zones = db.execute(text(
         "SELECT suffix, count(*) FROM domains WHERE norm_status='OK' AND suffix IS NOT NULL "
@@ -81,14 +94,18 @@ def domains_page(request: Request, q: str = "", status: str = "OK", zone: str = 
         count(*) FILTER (WHERE dns_candidate) AS cand,
         count(*) FILTER (WHERE prefilter_state = 'FAIL') AS fail,
         count(*) FILTER (WHERE prefilter_state = 'BIN') AS bin,
-        count(*) FILTER (WHERE norm_status = 'OK') AS ok
+        count(*) FILTER (WHERE norm_status = 'OK') AS ok,
+        count(*) FILTER (WHERE avail_status IN ('AVAILABLE','PREMIUM')) AS free,
+        count(*) FILTER (WHERE avail_status = 'SOON_FREE') AS soon,
+        count(*) FILTER (WHERE avail_status = 'UNKNOWN') AS unknown
         FROM domains""")).mappings().one()
     f = dict(q=q, status=status, zone=zone, min_dr=min_dr, min_sources=min_sources,
-             source_id=source_id, sort=sort, dns=dns, pf=pf, reason=reason)
+             source_id=source_id, sort=sort, dns=dns, pf=pf, reason=reason, avail=avail)
     return templates.TemplateResponse(request, "domains.html", {
         "rows": rows, "total": total, "page": page, "pages": max(1, -(-total // PAGE)),
         "zones": zones, "srcs": srcs, "f": f, "counts": counts, "preset": _preset(f),
         "advanced": sum(bool(f[k]) for k in ("zone", "source_id", "min_dr", "min_sources", "reason"))
+                    + (f["avail"] not in ("", "free", "soon", "unknown"))
                     + (f["status"] != "OK") + (f["dns"] not in ("", "candidate")), "nav": "domains", "REASON_LABELS": REASON_LABELS,
     })
 
@@ -96,6 +113,10 @@ def domains_page(request: Request, q: str = "", status: str = "OK", zone: str = 
 def _preset(f: dict) -> str | None:
     """Яка вкладка-пресет відповідає поточним фільтрам (None — власна комбінація)."""
     if f["status"] != "OK":
+        return None
+    if f["avail"] in ("free", "soon", "unknown"):
+        return f["avail"] if not f["dns"] else None
+    if f["avail"]:
         return None
     if f["pf"] in ("PASS", "FAIL", "BIN") and not f["dns"]:
         return f["pf"].lower()
@@ -122,4 +143,37 @@ def domain_detail(request: Request, domain_id: int, db: Session = Depends(get_db
     zone = db.execute(text("SELECT wildcard, detail, checked_at FROM zone_state WHERE suffix = :s"),
                       {"s": d["suffix"]}).mappings().first()
     return templates.TemplateResponse(request, "domain_detail.html", {
-        "d": d, "links": links, "events": events, "zone": zone, "nav": "domains"})
+        "d": d, "links": links, "events": events, "zone": zone, "nav": "domains", **_avail_ctx(db, d)})
+
+
+def _avail_ctx(db: Session, d, pending_since: str | None = None) -> dict:
+    checks = db.execute(text("""SELECT at, service, status, http_code, left(raw, 6000) AS raw FROM avail_checks
+                                WHERE domain_id = :id ORDER BY id DESC LIMIT 12"""), {"id": d["id"]}).mappings().all()
+    pending = False
+    if pending_since:
+        from datetime import datetime
+        since = datetime.fromisoformat(pending_since)
+        pending = d["avail_checked_at"] is None or d["avail_checked_at"] < since
+    return {"d": d, "checks": checks, "pending": pending, "pending_since": pending_since}
+
+
+@router.get("/{domain_id}/avail", response_class=HTMLResponse)
+def domain_avail(request: Request, domain_id: int, since: str = "", db: Session = Depends(get_db)):
+    d = db.execute(text("SELECT * FROM domains WHERE id=:id"), {"id": domain_id}).mappings().first()
+    if d is None:
+        raise HTTPException(404)
+    return templates.TemplateResponse(request, "partials/domain_avail.html", _avail_ctx(db, d, since or None))
+
+
+@router.post("/{domain_id}/recheck", response_class=HTMLResponse)
+def domain_recheck(request: Request, domain_id: int, db: Session = Depends(get_db)):
+    """«Перевірити ще раз зараз»: задача у фоні, блок оновлюється сам, коли прийде відповідь."""
+    from datetime import datetime, timezone
+
+    from drophunter import tasks
+    d = db.execute(text("SELECT * FROM domains WHERE id=:id"), {"id": domain_id}).mappings().first()
+    if d is None:
+        raise HTTPException(404)
+    since = datetime.now(timezone.utc).isoformat()
+    tasks.check_domains.defer(domain_ids=[domain_id])
+    return templates.TemplateResponse(request, "partials/domain_avail.html", _avail_ctx(db, d, since))

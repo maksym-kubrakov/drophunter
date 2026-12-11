@@ -1,0 +1,119 @@
+# Перевірка доступності (M3): хто авторитетно відповідає за кожну зону і як читати відповідь.
+#
+# Головне правило: «вільний» (AVAILABLE) — ЛИШЕ за відповіддю реєстру зони. Будь-яка невизначеність → UNKNOWN.
+# (Урок: через rdap.org 100% .io/.co/.me виходили «вільними»; .tv-реєстр по RDAP «не знає»
+#  зарезервованих імен — aux.tv RDAP 404, а WHOIS: «Reserved Domain Name».)
+#
+# Статуси: AVAILABLE · TAKEN · SOON_FREE (скоро звільниться) · PREMIUM · RESERVED · UNKNOWN
+
+# Ліміти зовнішніх сервісів. rate — запитів за секунду, burst — скільки можна «залпом»,
+# concurrency — одночасних запитів, cooldown — пауза після 429/503 без Retry-After (с),
+# max_cooldown — найдовша пауза (с), trip_after — скільки помилок поспіль вмикають паузу.
+services:
+  verisign:   {rate: 8,    burst: 16, concurrency: 8, cooldown: 60,  max_cooldown: 1800, trip_after: 5}
+  nask_rdap:  {rate: 0.5,  burst: 3,  concurrency: 1, cooldown: 900, max_cooldown: 21600, trip_after: 3}
+  rdap:       {rate: 2,    burst: 4,  concurrency: 3, cooldown: 120, max_cooldown: 3600, trip_after: 5}   # на кожен сервер окремо
+  whois:      {rate: 0.5,  burst: 2,  concurrency: 1, cooldown: 300, max_cooldown: 7200, trip_after: 4}   # на кожен сервер окремо
+  nask_list:  {rate: 1,    burst: 1,  concurrency: 1, cooldown: 600, max_cooldown: 7200, trip_after: 3}
+
+# TTL результатів, годин (через скільки перевіряти знову)
+ttl_hours:
+  AVAILABLE: 24
+  TAKEN: 168
+  SOON_FREE: 24
+  PREMIUM: 168
+  RESERVED: 720
+  UNKNOWN: 0        # наступного прогону
+
+# RDAP-статуси, що означають «скоро звільниться»
+soon_free_statuses: [redemption period, pending delete, pending restore, redemptionperiod, pendingdelete]
+
+# Загальні WHOIS-патерни (регулярні вирази, без урахування регістру), коли зона не має своїх.
+# Використовуються ЛИШЕ для підтвердження відповіді RDAP 404 від реєстру gTLD.
+whois_generic:
+  reserved: ['reserved domain name', 'reserved by the registry', 'is reserved', 'not available for registration',
+             'premium domain', 'blocked', 'restricted']
+  free: ['^\s*no data found', '^\s*domain not found', 'no match for', '^\s*not found', 'no entries found',
+         'the queried object does not exist', '^status:\s*available', 'no information available about domain name']
+
+# Правила зон. Ключ — суфікс (pl, com.pl, co.uk). Пошук найточнішого: shop.com.pl → com.pl → pl.
+#   method: rdap (url — база RDAP, інакше з IANA bootstrap) | whois (server) | none (нема надійного джерела → UNKNOWN)
+#   service: чий ліміт застосовувати
+#   confirm_free_whois: RDAP 404 перепитати у WHOIS реєстру (ловить зарезервовані/преміальні)
+#   nxdomain_registered: статус для домену, що зареєстрований, але знятий з DNS (NXDOMAIN)
+#   nxdomain_window_days: …лише якщо до кінця терміну ≤ N днів (інакше TAKEN)
+#   no_ns_registered: статус без запиту для NO_NS (домен точно в зоні)
+#   whois_patterns: free / taken / reserved / soon_free — перевірені на реальних відповідях (tests/fixtures/availability)
+#   premium_max_len: назви до N символів у цій зоні часто преміальні → плашка «можлива преміум-ціна»
+zones:
+  com: {method: rdap, url: "https://rdap.verisign.com/com/v1/", service: verisign}
+  net: {method: rdap, url: "https://rdap.verisign.com/net/v1/", service: verisign}
+
+  pl:
+    method: rdap
+    url: "https://rdap.dns.pl/"
+    service: nask_rdap
+    # NASK RDAP не віддає status[]. Зареєстрований, але знятий з DNS = після експайру → «скоро звільниться»
+    nxdomain_registered: SOON_FREE
+    # …але лише якщо до кінця оплаченого терміну ≤ N днів (перший реальний прогін: більшість таких — 0–55 днів,
+    # поодинокі оплачені ще на рік — це просто домен без DNS, а не «скоро звільниться»)
+    nxdomain_window_days: 60
+    no_ns_registered: TAKEN
+
+  tv:
+    method: rdap
+    url: "https://rdap.nic.tv/"
+    confirm_free_whois: whois.nic.tv
+    premium_max_len: 4
+    whois_patterns:
+      reserved: ['^\s*reserved domain name']
+      free: ['^\s*no data found']
+
+  org: {method: rdap, confirm_free_whois: whois.publicinterestregistry.org}
+  info: {method: rdap, confirm_free_whois: whois.nic.info}
+  biz: {method: rdap, confirm_free_whois: whois.nic.biz}
+
+  eu:
+    method: whois
+    server: whois.eu
+    whois_patterns:
+      free: ['^status:\s*available']
+      soon_free: ['^status:\s*(quarantine|withdrawn)']   # не вільний зараз, але звільниться
+      reserved: ['^status:\s*(reserved|blocked)']
+      taken: ['^registrar:', '^name servers:', '^registrant:']
+
+  io:
+    method: whois
+    server: whois.nic.io
+    premium_max_len: 3
+    whois_patterns:
+      free: ['^\s*domain not found\.']
+      reserved: ['reserved', 'not available for registration']
+      soon_free: ['domain status:\s*(redemptionperiod|pendingdelete)']
+      taken: ['^domain name:', '^registry expiry date:']
+
+  co:
+    method: whois
+    server: whois.registry.co
+    premium_max_len: 3
+    whois_patterns:
+      free: ['the queried object does not exist: domain not found']
+      reserved: ['reserved', 'not available for registration']
+      soon_free: ['domain status:\s*(redemptionperiod|pendingdelete)']
+      taken: ['^domain name:', '^registry expiry date:']
+
+  me:
+    method: whois
+    server: whois.nic.me
+    premium_max_len: 3
+    whois_patterns:
+      free: ['^\s*domain not found\.']
+      reserved: ['reserved', 'not available for registration']
+      soon_free: ['domain status:\s*(redemptionperiod|pendingdelete)']
+      taken: ['^domain name:', '^registry expiry date:']
+
+# Усе інше: RDAP з IANA bootstrap (404 підтверджується WHOIS реєстру за загальними патернами);
+# зона без RDAP і без правил тут → UNKNOWN (додайте правило з перевіреними патернами).
+default:
+  method: rdap
+  confirm_free_whois: auto    # WHOIS-сервер зони з IANA

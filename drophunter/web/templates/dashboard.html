@@ -19,11 +19,12 @@
 <div class="cards">
   <a class="card" href="/domains?status=all"><span class="label">Доменів у всесвіті</span><span class="big">{{ d.domains_total|num }}</span>
     <small>{{ d.domains_ok|num }} доменів · {{ d.domains_excluded|num }} не продаються · {{ d.domains_invalid|num }} не домени</small></a>
-  <a class="card" href="/domains?dns=candidate"><span class="label">Кандидати на «вільний» (DNS)</span>
-    <span class="big">{% if d.last_run %}{{ (d.last_run.stats or {}).get('stages', {}).get('candidates', {}).get('candidates')|num }}{% else %}—{% endif %}</span>
-    <small>{% if d.dns_never %}{{ d.dns_never|num }} ще не перевірені{% else %}усі домени перевірені{% endif %}</small></a>
-  <a class="card accent" href="/domains?pf=PASS"><span class="label">Пройшли префільтр</span><span class="big">{{ d.pf_pass|num }}</span>
-    <small>чекають перевірки доступності (M3)</small></a>
+  <a class="card" href="/domains?pf=PASS"><span class="label">Пройшли префільтр</span><span class="big">{{ d.pf_pass|num }}</span>
+    <small>{% if d.avail_never %}{{ d.avail_never|num }} ще без перевірки доступності{% else %}доступність перевірена{% endif %}</small></a>
+  <a class="card accent" href="/domains?avail=free"><span class="label">Вільні для реєстрації</span><span class="big">{{ d.avail_free|num }}</span>
+    <small>підтверджено реєстром зони</small></a>
+  <a class="card" href="/watchlist"><span class="label">Скоро звільняться</span><span class="big">{{ d.avail_soon|num }}</span>
+    <small>watchlist</small></a>
   <a class="card" href="/sources"><span class="label">Джерел</span><span class="big">{{ d.sources|num }}</span>
     {% if d.sources_stale %}<small class="warn">{{ d.sources_stale }} з вигрузкою старшою за {{ d.stale_days }} дн.</small>
     {% else %}<small>усі вигрузки свіжі</small>{% endif %}</a>

@@ -1,4 +1,4 @@
-"""Прогін воронки: DNS → кандидати → префільтр. (Етапи M3+ додаються сюди ж.)
+"""Прогін воронки: DNS → кандидати → префільтр → доступність (M3). (Етапи M4+ додаються сюди ж.)
 
 Прогін можна зупинити й продовжити: уже перевірені в цьому прогоні домени
 (dns_checked_at ≥ started_at) не перевіряються вдруге.
@@ -74,11 +74,15 @@ def run_pipeline(run_id: int) -> None:
         ctx.status("running")
         s = _settings()
         try:
-            if not ctx.params.get("only_prefilter"):
+            only_pf, only_av = ctx.params.get("only_prefilter"), ctx.params.get("only_avail")
+            if not only_pf and not only_av:
                 stage_dns(ctx, s)
-            stage_candidates(ctx)
-            ctx.stage("prefilter", status="running")
-            ctx.stage("prefilter", status="done", **run_prefilter(conn, s))
+            if not only_av:
+                stage_candidates(ctx)
+                ctx.stage("prefilter", status="running")
+                ctx.stage("prefilter", status="done", **run_prefilter(conn, s))
+            if not only_pf:
+                stage_availability(ctx)
             ctx.stats["funnel"] = funnel(conn)
             ctx.stats["stage"] = "done"
             ctx.status("done")
@@ -306,6 +310,37 @@ def stage_candidates(ctx: RunCtx) -> None:
     ctx.stage("candidates", status="done", candidates=n)
 
 
+# ---------- доступність (M3) ----------
+
+def stage_availability(ctx: RunCtx) -> None:
+    """Перевірка «чи можна зареєструвати» для тих, хто пройшов префільтр (правила — config/availability.yaml)."""
+    import asyncio
+
+    from drophunter.availability import rules as arules
+    from drophunter.availability import runner
+
+    conn = ctx.conn
+    arules.reload()
+    where = runner.due_sql(bool(ctx.params.get("force_avail")))
+    rows = [tuple(r) for r in conn.execute(
+        f"SELECT id, name, suffix, dns_state FROM domains WHERE {where} ORDER BY max_dr DESC NULLS LAST, id",
+        {"started": ctx.started_at}).fetchall()]
+    st = ctx.stats.setdefault("stages", {}).setdefault("avail", {})
+    prog = runner.Progress(done=st.get("done", 0), states=dict(st.get("states") or {}))
+    ctx.stage("avail", status="running", total=len(rows) + prog.done, done=prog.done)
+
+    def on_flush(p: runner.Progress) -> None:
+        st.update(done=p.done, total=p.total, deferred=p.deferred, states=p.states, groups=p.groups)
+        ctx.save()
+        ctx.check_stop()
+
+    prog.total = prog.done
+    if rows:
+        asyncio.run(runner.check_rows(conn, rows, ctx.id, prog, on_flush))
+    st.update(done=prog.done, total=prog.total, deferred=prog.deferred, states=prog.states, groups=prog.groups)
+    ctx.stage("avail", status="done")
+
+
 # ---------- підсумок ----------
 
 def funnel(conn: psycopg.Connection) -> list[dict]:
@@ -322,6 +357,14 @@ def funnel(conn: psycopg.Connection) -> list[dict]:
          "link": "/domains?dns=dead"},
         {"key": "candidates", "label": "Кандидати на «вільний»", "n": q("SELECT count(*) FROM domains WHERE dns_candidate"),
          "link": "/domains?dns=candidate"},
-        {"key": "passed", "label": "Пройшли префільтр → на перевірку доступності (M3)",
+        {"key": "passed", "label": "Пройшли префільтр",
          "n": q("SELECT count(*) FROM domains WHERE prefilter_state='PASS'"), "link": "/domains?pf=PASS"},
+        {"key": "avail_checked", "label": "Перевірено доступність",
+         "n": q("SELECT count(*) FROM domains WHERE prefilter_state='PASS' AND avail_status IS NOT NULL"),
+         "link": "/domains?pf=PASS&avail=checked"},
+        {"key": "soon_free", "label": "Скоро звільняться (watchlist)",
+         "n": q("SELECT count(*) FROM domains WHERE avail_status='SOON_FREE'"), "link": "/watchlist"},
+        {"key": "available", "label": "Вільні для реєстрації",
+         "n": q("SELECT count(*) FROM domains WHERE avail_status IN ('AVAILABLE','PREMIUM')"),
+         "link": "/domains?avail=free"},
     ]

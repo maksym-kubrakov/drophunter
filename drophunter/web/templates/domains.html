@@ -2,15 +2,18 @@
 {% block title %}Домени{% endblock %}
 {% block content %}
 {% macro tab(key, label, n, params) %}
-  <a class="tab" href="?{{ dict(params, q=f.q, sort=f.sort)|urlencode }}" {% if preset == key %}aria-current="true"{% endif %}>{{ label }} <span class="n">{{ n|num }}</span></a>
+  <a class="tab" href="?{{ dict({'q': f.q, 'sort': f.sort}, **params)|urlencode }}" {% if preset == key %}aria-current="true"{% endif %}>{{ label }} <span class="n">{{ n|num }}</span></a>
 {% endmacro %}
 
 <div class="page-head">
   <div><h2>Домени</h2>
-    <p>Усі домени з вигрузок. Почніть з <b>«Пройшли префільтр»</b> — це кандидати, які підуть на перевірку доступності.</p></div>
+    <p>Усі домени з вигрузок. Головне — <b>«Вільні»</b> (можна реєструвати) і <b>«Скоро звільняться»</b> (watchlist).</p></div>
 </div>
 
 <nav class="tabs">
+  {{ tab('free', 'Вільні', counts.free, {'avail': 'free'}) }}
+  {{ tab('soon', 'Скоро звільняться', counts.soon, {'avail': 'soon', 'sort': 'expires'}) }}
+  {% if counts.unknown %}{{ tab('unknown', 'Невідомо', counts.unknown, {'avail': 'unknown'}) }}{% endif %}
   {{ tab('pass', 'Пройшли префільтр', counts.pass, {'pf': 'PASS'}) }}
   {{ tab('cand', 'Кандидати на «вільний»', counts.cand, {'dns': 'candidate'}) }}
   {{ tab('fail', 'Відсіяні', counts.fail, {'pf': 'FAIL'}) }}
@@ -20,6 +23,7 @@
 
 <form method="get" class="filters-form" data-autosubmit>
   <input type="hidden" name="pf" value="{{ f.pf }}">
+  {% if f.avail in ('free', 'soon', 'unknown') %}<input type="hidden" name="avail" value="{{ f.avail }}">{% endif %}
   {% if f.reason %}<input type="hidden" name="reason" value="{{ f.reason }}">{% endif %}
   <div class="toolbar">
     <input type="search" name="q" value="{{ f.q }}" placeholder="Пошук у назві домену…" aria-label="Пошук">
@@ -28,6 +32,7 @@
       <option value="sources" {% if f.sort == 'sources' %}selected{% endif %}>Сортувати: к-сть джерел ↓</option>
       <option value="name" {% if f.sort == 'name' %}selected{% endif %}>Сортувати: назва А→Я</option>
       <option value="new" {% if f.sort == 'new' %}selected{% endif %}>Сортувати: нові спочатку</option>
+      <option value="expires" {% if f.sort == 'expires' %}selected{% endif %}>Сортувати: термін реєстрації ↑</option>
     </select>
     {% if f.reason %}<span class="chip">Причина: {{ REASON_LABELS.get(f.reason, f.reason) }} <a href="?{{ dict(f, reason='')|urlencode }}" title="Прибрати">✕</a></span>{% endif %}
     <span class="spacer"></span>
@@ -49,6 +54,12 @@
                         ('ALIVE','працює'),('NXDOMAIN','немає в зоні'),('NO_NS','без NS'),('SERVFAIL','биті NS'),('ERROR','помилка')] %}
           <option value="{{ v }}" {% if f.dns == v %}selected{% endif %}>DNS: {{ l }}</option>{% endfor %}
       </select>
+      {% if f.avail not in ('free', 'soon', 'unknown') %}
+      <select name="avail" aria-label="Доступність"><option value="">Доступність: будь-яка</option>
+        {% for v, l in [('checked','перевірені'),('unchecked','ще не перевірені'),('taken','зайняті'),('reserved','зарезервовані')] %}
+          <option value="{{ v }}" {% if f.avail == v %}selected{% endif %}>Доступність: {{ l }}</option>{% endfor %}
+      </select>
+      {% endif %}
       <select name="status" aria-label="Тип запису">
         <option value="OK" {% if f.status == 'OK' %}selected{% endif %}>Лише нормальні домени</option>
         <option value="EXCLUDED" {% if f.status == 'EXCLUDED' %}selected{% endif %}>Не продаються (держ., платформи)</option>
@@ -66,7 +77,7 @@
 <div class="table-wrap">
 <table class="compact">
   <thead><tr>
-    <th>Домен</th><th class="r">DR (CSV)</th><th class="r">Джерел</th><th>DNS</th><th>Префільтр</th>
+    <th>Домен</th><th class="r">DR (CSV)</th><th class="r">Джерел</th><th>Доступність</th><th>DNS</th><th>Префільтр</th>
     {% if f.status != 'OK' %}<th>Тип</th>{% endif %}<th>Додано</th>
   </tr></thead>
   <tbody>
@@ -83,6 +94,10 @@
       </div></td>
       <td class="r">{% if r.max_dr is not none %}<span class="dr"><span class="dr-bar"><span style="width: {{ r.max_dr }}%"></span></span><span class="dr-n">{{ r.max_dr|num }}</span></span>{% else %}<span class="muted">—</span>{% endif %}</td>
       <td class="r">{{ r.sources_count }}</td>
+      <td class="wrap">{% if r.avail_status %}<span class="badge {{ AVAIL_STATUS[r.avail_status][1] }}"
+            title="{{ AVAIL_HINT[r.avail_status] }} · перевірено {{ r.avail_checked_at|dt }}">{{ AVAIL_STATUS[r.avail_status][0] }}</span>
+            {% if r.avail_status in ('SOON_FREE', 'TAKEN') and r.avail_expires_at %}<span class="reason">до {{ r.avail_expires_at|dt('%Y-%m-%d') }}</span>{% endif %}
+          {% elif r.prefilter_state == 'PASS' %}<span class="muted">ще не перевірено</span>{% else %}<span class="muted">—</span>{% endif %}</td>
       <td>{% if r.dns_state %}<span class="badge {{ 'accent' if r.dns_candidate else ('muted' if r.dns_state != 'ERROR' else 'busy') }}"
             title="{{ DNS_LABELS.get(r.dns_state, r.dns_state) }} · перевірено {{ r.dns_checked_at|dt }}{% if r.dns_candidate %} · кандидат на «вільний»{% endif %}">{{ DNS_SHORT.get(r.dns_state, r.dns_state) }}</span>
           {% else %}<span class="muted">не перевірено</span>{% endif %}</td>
@@ -94,9 +109,10 @@
       <td class="muted">{{ r.created_at|dt('%Y-%m-%d') }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="7" class="empty">
+    <tr><td colspan="8" class="empty">
       {% if not counts.ok %}Доменів ще немає. <a href="/uploads">Завантажте вигрузки →</a>
       {% elif preset in ('pass', 'cand', 'fail', 'bin') and not counts.cand %}Ще не було прогону. <a href="/runs">Запустити прогін →</a>
+      {% elif preset in ('free', 'soon') and not (counts.free or counts.soon) %}Доступність ще не перевірялась. <a href="/runs">Запустити прогін →</a>
       {% else %}Нічого не знайдено за цими фільтрами.{% endif %}
     </td></tr>
   {% endfor %}

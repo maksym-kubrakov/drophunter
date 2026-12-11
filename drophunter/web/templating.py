@@ -78,7 +78,21 @@ RUN_STATUS = {
     "paused": ("На паузі", "muted"), "done": ("Завершено", "done"), "failed": ("Помилка", "err"),
     "pending": ("Очікує", "muted"),
 }
-STAGE_LABELS = {"dns": "DNS", "candidates": "Кандидати", "prefilter": "Префільтр", "done": "Готово", "paused": "Пауза"}
+STAGE_LABELS = {"dns": "DNS", "candidates": "Кандидати", "prefilter": "Префільтр", "avail": "Доступність",
+                "done": "Готово", "paused": "Пауза"}
+AVAIL_STATUS = {
+    "AVAILABLE": ("Вільний", "pass"), "PREMIUM": ("Преміум-ціна", "accent"), "SOON_FREE": ("Скоро звільниться", "busy"),
+    "TAKEN": ("Зайнятий", "muted"), "RESERVED": ("Зарезервований", "err"), "UNKNOWN": ("Невідомо", "ok"),
+}
+AVAIL_HINT = {
+    "AVAILABLE": "Реєстр зони підтвердив: не зареєстрований — можна реєструвати",
+    "PREMIUM": "Вільний, але коротка назва в зоні з преміум-цінами — уточніть ціну в реєстратора",
+    "SOON_FREE": "Зареєстрований, але не продовжений (знятий з DNS / redemption / pending delete) — у watchlist",
+    "TAKEN": "Зареєстрований",
+    "RESERVED": "Зарезервований реєстром — зареєструвати не можна",
+    "UNKNOWN": "Джерело не дало однозначної відповіді — повторимо в наступному прогоні",
+}
+templates.env.globals.update(AVAIL_STATUS=AVAIL_STATUS, AVAIL_HINT=AVAIL_HINT)
 DNS_LABELS = {"ALIVE": "Працює (ALIVE)", "NXDOMAIN": "Немає в зоні (NXDOMAIN)", "NO_NS": "Без NS (NO_NS)",
               "SERVFAIL": "Биті NS (SERVFAIL)", "ERROR": "Таймаут/помилка (ERROR)"}
 DNS_SHORT = {"ALIVE": "Працює", "NXDOMAIN": "Немає в зоні", "NO_NS": "Без NS", "SERVFAIL": "Биті NS",

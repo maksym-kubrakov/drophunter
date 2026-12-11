@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Watchlist{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h2>Watchlist</h2>
+    <p>Домени, які зареєстровані, але не продовжені: знято з DNS, redemption period або pending delete.
+      Їх перевіряємо щодня — щойно реєстр звільнить, статус зміниться на «Вільний».</p></div>
+</div>
+
+<div class="panel">
+  <div class="panel-head">
+    <div><h3>Список NASK: .pl, призначені до видалення</h3>
+      <p class="muted" style="margin:.3rem 0 0"><small>NASK щодня публікує домени, призначені до видалення з реєстру (не продовжені). Перевірка показала:
+        вони ще зареєстровані, звільняться орієнтовно в дату закінчення терміну (~4 тижні). Список завантажується щоранку,
+        збіги з вашими доменами одразу перевіряються в реєстрі.</small></p></div>
+    <form method="post" action="/watchlist/nask"><button class="small ghost">↻ Завантажити зараз</button></form>
+  </div>
+  {% if queued %}<p class="msg info">Поставлено в чергу — оновіть сторінку за хвилину.</p>{% endif %}
+  {% if nask %}
+    <table class="kv">
+      <tr><th>Список від</th><td>{{ nask.list_date or '—' }} <span class="muted">(завантажено {{ nask.fetched_at[:16]|replace('T', ' ') }} UTC)</span></td></tr>
+      <tr><th>Доменів у списку</th><td>{{ nask.count|num }}</td></tr>
+      <tr><th>Збігів з вашими доменами</th><td><b class="{{ 'ok-text' if nask.matched }}">{{ nask.matched|num }}</b>
+        {% if nask.matched_names %}<span class="reason">{{ nask.matched_names[:20]|join(', ') }}</span>{% endif %}</td></tr>
+      {% if nask.error %}<tr><th>Помилка</th><td class="err-text">{{ nask.error }}</td></tr>{% endif %}
+    </table>
+  {% else %}<p class="muted">Ще не завантажувався.</p>{% endif %}
+</div>
+
+<h3>Скоро звільняться <small class="muted">({{ rows|length }})</small></h3>
+<div class="table-wrap">
+<table class="compact">
+  <thead><tr><th>Домен</th><th class="r">DR (CSV)</th><th class="r">Джерел</th><th>Реєстрація до</th><th>Чому в списку</th><th>Перевірено</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td><div class="dom-cell"><a class="dom" href="/domains/{{ r.id }}" data-domain="{{ r.name }}">{{ r.unicode_name or r.name }}</a>
+        <span class="ext"><a href="https://web.archive.org/web/*/{{ r.name }}" target="_blank" rel="noopener noreferrer" title="Web Archive">WA</a>
+          <a href="https://app.ahrefs.com/site-explorer/overview/v2/subdomains/live?target={{ r.name }}" target="_blank" rel="noopener noreferrer" title="Ahrefs">AH</a>
+          <button type="button" data-copy="{{ r.name }}" title="Скопіювати назву">⧉</button></span></div></td>
+      <td class="r">{% if r.max_dr is not none %}<span class="dr"><span class="dr-bar"><span style="width: {{ r.max_dr }}%"></span></span><span class="dr-n">{{ r.max_dr|num }}</span></span>{% endif %}</td>
+      <td class="r">{{ r.sources_count }}</td>
+      <td>{% if r.avail_expires_at %}{{ r.avail_expires_at|dt('%Y-%m-%d') }}
+        {% set left = -days_since(r.avail_expires_at) %}<span class="reason">{% if left >= 0 %}через {{ left }} дн.{% else %}минула {{ -left }} дн. тому{% endif %}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="wrap"><small>{{ r.avail_detail }}</small></td>
+      <td class="muted">{{ r.avail_checked_at|ago }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="empty">Поки порожньо. Домени з'являться тут після перевірки доступності в <a href="/runs">прогоні</a>.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+{% if released %}
+<h3>Потрапили в список NASK на видалення <small class="muted">(60 днів)</small></h3>
+<div class="table-wrap">
+<table class="compact">
+  <thead><tr><th>Коли</th><th>Домен</th><th class="r">DR</th><th>Зараз</th></tr></thead>
+  <tbody>{% for e in released %}
+    <tr><td class="muted">{{ e.at|dt }}</td><td><a class="dom" href="/domains/{{ e.id }}">{{ e.name }}</a></td>
+      <td class="r">{{ e.max_dr|num }}</td>
+      <td>{% if e.avail_status %}<span class="badge {{ AVAIL_STATUS[e.avail_status][1] }}">{{ AVAIL_STATUS[e.avail_status][0] }}</span>{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

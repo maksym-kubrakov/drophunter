@@ -37,6 +37,29 @@ def run_pipeline(run_id: int) -> None:
     pipeline_run.run_pipeline(run_id)
 
 
+@app.task(name="check_domains", queue="avail", lock="avail_recheck")
+def check_domains(domain_ids: list[int]) -> None:
+    """«Перевірити ще раз зараз» — доступність конкретних доменів поза прогоном."""
+    from drophunter.availability import runner
+    from drophunter.db import pg_connect
+    with pg_connect() as conn:
+        conn.autocommit = True
+        runner.check_ids(conn, domain_ids)
+
+
+@app.periodic(cron="40 8 * * *", periodic_id="nask_deleted_daily")  # ≈ 09:40 за Варшавою (список о ~08:15)
+@app.task(name="nask_deleted", queue="avail", lock="nask_list")
+def nask_deleted(timestamp: int, force: bool = False) -> None:
+    """Щоденний список видалених .pl від NASK → збіги перевіряємо одразу."""
+    from drophunter.availability import nask_list
+    from drophunter.db import pg_connect
+    with pg_connect() as conn:
+        conn.autocommit = True
+        res = nask_list.fetch_and_apply(conn, force=force)
+    if res.get("matched_ids"):
+        check_domains.defer(domain_ids=res["matched_ids"])
+
+
 @app.task(name="renormalize", queue="import", lock="import")
 def renormalize() -> None:
     importer.renormalize_all()

@@ -26,8 +26,27 @@ def runs_page(request: Request, db: Session = Depends(get_db)):
         count(*) FILTER (WHERE dns_state IS NULL) AS never,
         count(*) FILTER (WHERE dns_state IS NOT NULL) AS checked
         FROM domains WHERE norm_status='OK'""")).mappings().one()
+    avail_due = db.execute(text("""SELECT
+        count(*) FILTER (WHERE avail_checked_at IS NULL) AS never,
+        count(*) FILTER (WHERE avail_checked_at IS NOT NULL) AS checked
+        FROM domains WHERE norm_status='OK' AND prefilter_state='PASS'""")).mappings().one()
     return templates.TemplateResponse(request, "runs.html", {
-        "runs": runs, "active": active_run(db), "due": due, "nav": "runs"})
+        "runs": runs, "active": active_run(db), "due": due, "avail_due": avail_due,
+        "services": services_state(db), "nav": "runs"})
+
+
+def services_state(db: Session):
+    return db.execute(text("""SELECT service, open_until, open_until > now() AS paused, failures, last_error,
+                                     last_ok_at, last_fail_at, requests_total, throttled_total
+                              FROM service_state ORDER BY requests_total DESC""")).mappings().all()
+
+
+@router.post("/services/reset")
+def service_reset(service: str = Form(...), db: Session = Depends(get_db)):
+    """Зняти паузу з сервісу вручну (якщо впевнені, що ліміт уже минув)."""
+    db.execute(text("UPDATE service_state SET open_until=NULL, failures=0 WHERE service=:s"), {"s": service})
+    db.commit()
+    return RedirectResponse("/runs#services", status_code=303)
 
 
 def _start(db: Session, params: dict) -> Run:
@@ -41,8 +60,10 @@ def _start(db: Session, params: dict) -> Run:
 
 
 @router.post("")
-def run_start(force_dns: str = Form(""), only_prefilter: str = Form(""), db: Session = Depends(get_db)):
-    run = _start(db, {"force_dns": force_dns == "on", "only_prefilter": only_prefilter == "on"})
+def run_start(force_dns: str = Form(""), only_prefilter: str = Form(""), force_avail: str = Form(""),
+              only_avail: str = Form(""), db: Session = Depends(get_db)):
+    run = _start(db, {"force_dns": force_dns == "on", "only_prefilter": only_prefilter == "on",
+                      "force_avail": force_avail == "on", "only_avail": only_avail == "on"})
     return RedirectResponse(f"/runs/{run.id}", status_code=303)
 
 
