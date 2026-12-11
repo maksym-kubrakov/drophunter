@@ -18,10 +18,10 @@
         <li><a href="/uploads" {% if nav == 'uploads' %}aria-current="page"{% endif %}>Завантаження</a></li>
         <li><a href="/sources" {% if nav == 'sources' %}aria-current="page"{% endif %}>Джерела</a></li>
         <li><a href="/domains" {% if nav == 'domains' %}aria-current="page"{% endif %}>Домени</a></li>
-        <li><span class="soon" title="Етап M2">Прогін</span></li>
+        <li><a href="/runs" {% if nav == 'runs' %}aria-current="page"{% endif %}>Прогін</a></li>
         <li><span class="soon" title="Етап M4">Результати</span></li>
         <li><span class="soon" title="Етап M3">Watchlist</span></li>
-        <li><span class="soon" title="Етапи M2–M4">Налаштування</span></li>
+        <li><a href="/settings" {% if nav == 'settings' %}aria-current="page"{% endif %}>Налаштування</a></li>
         <li><form method="post" action="/logout" class="inline"><button class="link">Вийти</button></form></li>
       </ul>
     </nav>

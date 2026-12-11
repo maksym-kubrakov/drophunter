@@ -45,6 +45,8 @@ class Source(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     notes: Mapped[str | None] = mapped_column(Text)
     last_export_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # IP/NS сайту-джерела — щоб підказати мережі видань
+    dns_info: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = now_col()
 
     group: Mapped[SourceGroup | None] = relationship()
@@ -86,6 +88,17 @@ class Domain(Base):
     max_dr: Mapped[float | None] = mapped_column(Numeric(5, 1))  # макс. DR з CSV по всіх джерелах
     sources_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     first_upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id", ondelete="SET NULL"))
+    # --- M2: DNS ---
+    dns_state: Mapped[str | None] = mapped_column(String(16), index=True)
+    dns_detail: Mapped[str | None] = mapped_column(Text)
+    dns_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    dns_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # кандидат на «вільний» за правилами зони (config/zones.yaml) або зона wildcard
+    dns_candidate: Mapped[bool | None] = mapped_column(Boolean, index=True)
+    # --- M2: префільтр ---
+    prefilter_state: Mapped[str | None] = mapped_column(String(8), index=True)  # PASS / FAIL / BIN
+    prefilter_reasons: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    prefilter_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Ручне / майбутнє: статус користувача, нотатки, теги й рекомендації (запуски під бренд, персону ...)
     user_status: Mapped[str | None] = mapped_column(String(32), index=True)
     notes: Mapped[str | None] = mapped_column(Text)
@@ -161,3 +174,24 @@ class Setting(Base):
     value: Mapped[dict | list | str | int | float | bool | None] = mapped_column(JSONB)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
                                                  onupdate=func.now(), nullable=False)
+
+
+class ZoneState(Base):
+    """Стан доменної зони: чи wildcard (DNS неінформативний)."""
+    __tablename__ = "zone_state"
+    suffix: Mapped[str] = mapped_column(String(64), primary_key=True)
+    wildcard: Mapped[bool] = mapped_column(Boolean, default=False)
+    detail: Mapped[str | None] = mapped_column(Text)
+    checked_at: Mapped[datetime] = now_col()
+
+
+class SpamPattern(Base):
+    """Словник спам-патернів у назві домену (редагується в UI)."""
+    __tablename__ = "spam_patterns"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pattern: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(16), default="substring")  # substring / regex
+    category: Mapped[str] = mapped_column(String(32), default="спам")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = now_col()

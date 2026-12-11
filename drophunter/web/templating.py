@@ -55,3 +55,14 @@ UPLOAD_STATUS = {
 }
 NORM_STATUS = {"OK": ("Домен", "ok"), "INVALID": ("Не домен", "err"), "EXCLUDED": ("Не продається", "muted")}
 templates.env.globals.update(UPLOAD_STATUS=UPLOAD_STATUS, NORM_STATUS=NORM_STATUS)
+
+RUN_STATUS = {
+    "queued": ("У черзі", "busy"), "running": ("Іде", "busy"), "stopping": ("Зупиняється", "busy"),
+    "paused": ("На паузі", "muted"), "done": ("Завершено", "done"), "failed": ("Помилка", "err"),
+    "pending": ("Очікує", "muted"),
+}
+STAGE_LABELS = {"dns": "DNS", "candidates": "Кандидати", "prefilter": "Префільтр", "done": "Готово", "paused": "Пауза"}
+DNS_LABELS = {"ALIVE": "Працює (ALIVE)", "NXDOMAIN": "Немає в зоні (NXDOMAIN)", "NO_NS": "Без NS (NO_NS)",
+              "SERVFAIL": "Биті NS (SERVFAIL)", "ERROR": "Таймаут/помилка (ERROR)"}
+PF_STATUS = {"PASS": ("Пройшов", "done"), "FAIL": ("Відсіяно", "err"), "BIN": ("Кошик", "muted")}
+templates.env.globals.update(RUN_STATUS=RUN_STATUS, STAGE_LABELS=STAGE_LABELS, DNS_LABELS=DNS_LABELS, PF_STATUS=PF_STATUS)

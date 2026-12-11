@@ -1,0 +1,141 @@
+import re
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from drophunter import tasks
+from drophunter.db import get_db
+from drophunter.importer.normalize import normalize
+from drophunter.models import SpamPattern
+from drophunter.pipeline.prefilter import Pattern, spam_hits
+from drophunter.settings_store import DEFAULTS, all_settings, set_setting
+from drophunter.web.deps import require_login
+from drophunter.web.templating import templates
+
+router = APIRouter(prefix="/settings", dependencies=[Depends(require_login)])
+
+# Поля форми: ключ → (підпис, тип, межі)
+NUM_FIELDS = {
+    "dns.concurrency": ("Паралельних DNS-запитів", int, 1, 2000),
+    "dns.timeout": ("Таймаут запиту, с", int, 1, 30),
+    "dns.attempts": ("Спроб на домен (для SERVFAIL/таймаутів)", int, 1, 10),
+    "dns.ttl_alive_days": ("Живі домени (ALIVE) перевіряти раз на, днів", int, 1, 365),
+    "dns.ttl_dead_days": ("Неживі (NXDOMAIN / NO_NS / SERVFAIL) — раз на, днів", int, 1, 365),
+    "dns.wildcard_ttl_hours": ("Перевірка wildcard-зон раз на, годин", int, 1, 720),
+    "prefilter.min_dr": ("DR з CSV не менше", float, 0, 100),
+    "prefilter.min_sources": ("…або джерел не менше", int, 1, 1000),
+    "prefilter.min_networks": ("…з різних мереж видань не менше", int, 1, 1000),
+    "prefilter.template_min_sources": ("Шаблонне посилання: джерел однієї мережі від", int, 2, 1000),
+    "prefilter.template_max_dr": ("…і DR не більше", float, 0, 100),
+}
+
+
+def _zones_list(text: str) -> list[str]:
+    return sorted({z.strip().lower().lstrip(".") for z in re.split(r"[,\s]+", text) if z.strip()})
+
+
+@router.get("", response_class=HTMLResponse)
+def settings_page(request: Request, db: Session = Depends(get_db), saved: int = 0):
+    s = all_settings(db)
+    by_geo = "\n".join(f"{g}: {', '.join(z)}" for g, z in sorted((s["prefilter.zones_by_geo"] or {}).items()))
+    return templates.TemplateResponse(request, "settings.html", {
+        "s": s, "fields": NUM_FIELDS, "defaults": DEFAULTS, "by_geo": by_geo, "saved": saved, "nav": "settings"})
+
+
+@router.post("")
+async def settings_save(request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
+    errors = []
+    for key, (label, typ, lo, hi) in NUM_FIELDS.items():
+        raw = str(form.get(key, "")).strip().replace(",", ".")
+        try:
+            v = typ(float(raw)) if typ is int else float(raw)
+        except ValueError:
+            errors.append(f"{label}: не число")
+            continue
+        set_setting(db, key, max(lo, min(hi, v)))
+    set_setting(db, "prefilter.zones_global", _zones_list(str(form.get("zones_global", ""))))
+    set_setting(db, "prefilter.zones_geo_cc", form.get("zones_geo_cc") == "on")
+    by_geo = {}
+    for line in str(form.get("zones_by_geo", "")).splitlines():
+        if ":" in line:
+            g, z = line.split(":", 1)
+            g = g.strip().upper()
+            if re.fullmatch(r"[A-Z0-9_-]{1,16}", g):
+                by_geo[g] = _zones_list(z)
+    set_setting(db, "prefilter.zones_by_geo", by_geo)
+    if errors:
+        raise HTTPException(400, "; ".join(errors))
+    return RedirectResponse("/settings?saved=1", status_code=303)
+
+
+@router.post("/renormalize")
+def settings_renormalize():
+    tasks.renormalize.defer()
+    return RedirectResponse("/settings?saved=2", status_code=303)
+
+
+# ---------- спам-словник ----------
+
+@router.get("/spam", response_class=HTMLResponse)
+def spam_page(request: Request, db: Session = Depends(get_db), error: str = ""):
+    rows = db.scalars(select(SpamPattern).order_by(SpamPattern.category, SpamPattern.id)).all()
+    return templates.TemplateResponse(request, "spam.html", {"rows": rows, "error": error, "nav": "settings"})
+
+
+@router.post("/spam/add")
+def spam_add(pattern: str = Form(...), kind: str = Form("substring"), category: str = Form("спам"),
+             note: str = Form(""), db: Session = Depends(get_db)):
+    pattern = pattern.strip().lower() if kind == "substring" else pattern.strip()
+    if not pattern:
+        return RedirectResponse("/settings/spam", status_code=303)
+    if kind == "regex":
+        try:
+            re.compile(pattern)
+        except re.error as e:
+            return RedirectResponse(f"/settings/spam?error=Некоректний regex: {e}", status_code=303)
+    db.add(SpamPattern(pattern=pattern[:200], kind="regex" if kind == "regex" else "substring",
+                       category=(category.strip() or "спам")[:32], note=note.strip() or None))
+    db.commit()
+    return RedirectResponse("/settings/spam", status_code=303)
+
+
+@router.post("/spam/{pid}/toggle")
+def spam_toggle(pid: int, db: Session = Depends(get_db)):
+    p = db.get(SpamPattern, pid)
+    if p:
+        p.active = not p.active
+        db.commit()
+    return RedirectResponse("/settings/spam", status_code=303)
+
+
+@router.post("/spam/{pid}/delete")
+def spam_delete(pid: int, db: Session = Depends(get_db)):
+    p = db.get(SpamPattern, pid)
+    if p:
+        db.delete(p)
+        db.commit()
+    return RedirectResponse("/settings/spam", status_code=303)
+
+
+@router.post("/spam/test", response_class=HTMLResponse)
+def spam_test(domain: str = Form(""), db: Session = Depends(get_db)):
+    n = normalize(domain)
+    pats = []
+    for p in db.scalars(select(SpamPattern).where(SpamPattern.active)).all():
+        pt = Pattern(p.id, p.pattern, p.kind, p.category)
+        if p.kind == "regex":
+            try:
+                pt.rx = re.compile(p.pattern, re.IGNORECASE)
+            except re.error:
+                continue
+        pats.append(pt)
+    hits = spam_hits(pats, n.name, n.unicode_name, n.suffix)
+    if not domain.strip():
+        return HTMLResponse("")
+    if not hits:
+        return HTMLResponse(f'<p class="msg ok">{n.name}: жоден патерн не спрацював</p>')
+    items = "".join(f"<li>{h.category}: <code>{h.pattern}</code></li>" for h in hits)
+    return HTMLResponse(f'<div class="msg err">{n.name}: спрацювали<ul>{items}</ul></div>')

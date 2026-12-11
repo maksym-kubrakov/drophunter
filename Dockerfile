@@ -8,7 +8,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY . .
-RUN chmod +x docker/entrypoint.sh && useradd -m -u 1000 app && mkdir -p /data && chown app /data
+RUN sed -i "s/\r$//" docker/*.sh && chmod +x docker/entrypoint.sh && useradd -m -u 1000 app && mkdir -p /data && chown app /data
 USER app
 
 ENTRYPOINT ["docker/entrypoint.sh"]

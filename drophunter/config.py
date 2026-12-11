@@ -17,3 +17,7 @@ UPLOAD_DIR = DATA_DIR / "uploads"
 CONFIG_DIR = Path(os.environ.get("CONFIG_DIR", Path(__file__).resolve().parent.parent / "config"))
 # Кукі сесії лише по HTTPS (вмикайте, коли панель за доменом з HTTPS)
 SECURE_COOKIES = os.environ.get("SECURE_COOKIES", "0") == "1"
+
+# Рекурсивний DNS-резолвер (у docker-compose — сервіс unbound)
+DNS_RESOLVER = os.environ.get("DNS_RESOLVER", "127.0.0.1")
+DNS_PORT = int(os.environ.get("DNS_PORT", "53"))

@@ -1,0 +1,90 @@
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from drophunter import tasks
+from drophunter.db import get_db
+from drophunter.models import Run
+from drophunter.pipeline.prefilter import REASON_LABELS
+from drophunter.web.deps import require_login
+from drophunter.web.templating import templates
+
+router = APIRouter(prefix="/runs", dependencies=[Depends(require_login)])
+
+ACTIVE = ("queued", "running", "stopping")
+
+
+def active_run(db: Session) -> Run | None:
+    return db.scalar(select(Run).where(Run.status.in_(ACTIVE)).order_by(Run.id.desc()))
+
+
+@router.get("", response_class=HTMLResponse)
+def runs_page(request: Request, db: Session = Depends(get_db)):
+    runs = db.scalars(select(Run).order_by(Run.id.desc()).limit(50)).all()
+    due = db.execute(text("""SELECT
+        count(*) FILTER (WHERE dns_state IS NULL) AS never,
+        count(*) FILTER (WHERE dns_state IS NOT NULL) AS checked
+        FROM domains WHERE norm_status='OK'""")).mappings().one()
+    return templates.TemplateResponse(request, "runs.html", {
+        "runs": runs, "active": active_run(db), "due": due, "nav": "runs"})
+
+
+def _start(db: Session, params: dict) -> Run:
+    if active_run(db):
+        raise HTTPException(409, "Прогін уже йде — дочекайтесь завершення або зупиніть його")
+    run = Run(kind="pipeline", status="queued", params=params, stats={})
+    db.add(run)
+    db.commit()
+    tasks.run_pipeline.defer(run_id=run.id)
+    return run
+
+
+@router.post("")
+def run_start(force_dns: str = Form(""), only_prefilter: str = Form(""), db: Session = Depends(get_db)):
+    run = _start(db, {"force_dns": force_dns == "on", "only_prefilter": only_prefilter == "on"})
+    return RedirectResponse(f"/runs/{run.id}", status_code=303)
+
+
+def _ctx(db: Session, run: Run) -> dict:
+    return {"r": run, "s": run.stats or {}, "REASON_LABELS": REASON_LABELS, "is_active": run.status in ACTIVE}
+
+
+@router.get("/{run_id}", response_class=HTMLResponse)
+def run_detail(request: Request, run_id: int, db: Session = Depends(get_db)):
+    run = db.get(Run, run_id)
+    if run is None:
+        raise HTTPException(404)
+    return templates.TemplateResponse(request, "run_detail.html", {**_ctx(db, run), "nav": "runs"})
+
+
+@router.get("/{run_id}/live", response_class=HTMLResponse)
+def run_live(request: Request, run_id: int, db: Session = Depends(get_db)):
+    run = db.get(Run, run_id)
+    if run is None:
+        raise HTTPException(404)
+    return templates.TemplateResponse(request, "partials/run_live.html", _ctx(db, run))
+
+
+@router.post("/{run_id}/stop")
+def run_stop(run_id: int, db: Session = Depends(get_db)):
+    run = db.get(Run, run_id)
+    if run and run.status in ("queued", "running"):
+        run.status = "stopping"
+        db.commit()
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)
+
+
+@router.post("/{run_id}/resume")
+def run_resume(run_id: int, db: Session = Depends(get_db)):
+    run = db.get(Run, run_id)
+    if run is None:
+        raise HTTPException(404)
+    if run.status in ("paused", "failed"):
+        if active_run(db):
+            raise HTTPException(409, "Інший прогін уже йде")
+        run.status = "queued"
+        run.error = None
+        db.commit()
+        tasks.run_pipeline.defer(run_id=run.id)
+    return RedirectResponse(f"/runs/{run_id}", status_code=303)

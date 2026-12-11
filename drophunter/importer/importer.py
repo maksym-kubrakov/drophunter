@@ -214,3 +214,29 @@ def import_upload(upload_id: int) -> dict:
             )
     log.info("imported upload=%s new_domains=%s links=%s", upload_id, new_domains, links_upserted)
     return {"new_domains": new_domains, "links": links_upserted}
+
+
+def renormalize_all() -> dict:
+    """Переграти нормалізацію (після зміни config/normalize.yaml): оновлює статус/причину/зону.
+    Назва домену не змінюється."""
+    from drophunter.importer import normalize as nm
+    nm.rules.cache_clear()
+    changed = 0
+    with pg_connect() as conn:
+        rows = conn.execute("SELECT id, name, norm_status, norm_reason, suffix FROM domains").fetchall()
+        updates = []
+        for i, name, st, reason, suffix in rows:
+            n = nm.normalize(name)
+            # для INVALID-рядків, що й далі INVALID, назву не чіпаємо; змінився лише статус/причина
+            if (n.status, n.reason, n.suffix) != (st, reason, suffix):
+                updates.append((i, n.status, n.reason, n.suffix, n.tld))
+        with conn.transaction():
+            conn.execute("CREATE TEMP TABLE tmp_rn (id bigint, st text, reason text, suffix text, tld text) ON COMMIT DROP")
+            with conn.cursor().copy("COPY tmp_rn FROM STDIN") as copy:
+                for u in updates:
+                    copy.write_row(u)
+            changed = conn.execute("""UPDATE domains d SET norm_status=t.st, norm_reason=t.reason,
+                                      suffix=t.suffix, tld=t.tld, updated_at=now()
+                                      FROM tmp_rn t WHERE d.id=t.id""").rowcount
+    log.info("renormalize: %s changed", changed)
+    return {"changed": changed}

@@ -5,6 +5,7 @@ import procrastinate
 
 from drophunter import config
 from drophunter.importer import importer
+from drophunter.pipeline import run as pipeline_run
 
 log = logging.getLogger("drophunter.tasks")
 
@@ -29,3 +30,13 @@ def import_upload(upload_id: int) -> None:
     except Exception as e:
         importer.mark_failed(upload_id, f"Помилка імпорту: {e}")
         raise
+
+
+@app.task(name="run_pipeline", queue="pipeline", lock="pipeline")
+def run_pipeline(run_id: int) -> None:
+    pipeline_run.run_pipeline(run_id)
+
+
+@app.task(name="renormalize", queue="import", lock="import")
+def renormalize() -> None:
+    importer.renormalize_all()

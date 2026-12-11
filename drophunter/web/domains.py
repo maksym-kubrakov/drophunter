@@ -5,6 +5,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from drophunter.db import get_db
+from drophunter.pipeline.prefilter import REASON_LABELS
+from drophunter.zones import DNS_STATES
 from drophunter.web.deps import require_login
 from drophunter.web.templating import templates
 
@@ -22,8 +24,28 @@ SORTS = {
 @router.get("", response_class=HTMLResponse)
 def domains_page(request: Request, q: str = "", status: str = "OK", zone: str = "", min_dr: str = "",
                  min_sources: str = "", source_id: str = "", sort: str = "dr", page: int = 1,
+                 dns: str = "", pf: str = "", reason: str = "",
                  db: Session = Depends(get_db)):
     where, params = ["TRUE"], {}
+    if dns == "checked":
+        where.append("d.dns_state IS NOT NULL AND d.dns_state <> 'ERROR'")
+    elif dns == "dead":
+        where.append("d.dns_state IN ('NXDOMAIN','NO_NS','SERVFAIL')")
+    elif dns == "candidate":
+        where.append("d.dns_candidate")
+    elif dns == "never":
+        where.append("d.dns_state IS NULL")
+    elif dns in DNS_STATES:
+        where.append("d.dns_state = :dns")
+        params["dns"] = dns
+    if pf in ("PASS", "FAIL", "BIN"):
+        where.append("d.prefilter_state = :pf")
+        params["pf"] = pf
+    elif pf == "all":
+        where.append("d.prefilter_state IS NOT NULL")
+    if reason and reason.isidentifier():
+        where.append("EXISTS (SELECT 1 FROM unnest(d.prefilter_reasons) r WHERE r LIKE :reason)")
+        params["reason"] = f"{reason}|%"
     if status in ("OK", "INVALID", "EXCLUDED"):
         where.append("d.norm_status = :status")
         params["status"] = status
@@ -47,17 +69,18 @@ def domains_page(request: Request, q: str = "", status: str = "OK", zone: str = 
     total = db.execute(text(f"SELECT count(*) FROM domains d WHERE {w}"), params).scalar()
     rows = db.execute(text(
         f"SELECT d.id, d.name, d.unicode_name, d.suffix, d.norm_status, d.norm_reason, d.max_dr, "
-        f"d.sources_count, d.created_at FROM domains d WHERE {w} ORDER BY {SORTS.get(sort, SORTS['dr'])} "
+        f"d.sources_count, d.created_at, d.dns_state, d.dns_checked_at, d.dns_candidate, "
+        f"d.prefilter_state, d.prefilter_reasons FROM domains d WHERE {w} ORDER BY {SORTS.get(sort, SORTS['dr'])} "
         f"LIMIT {PAGE} OFFSET :off"), {**params, "off": (page - 1) * PAGE}).all()
     zones = db.execute(text(
         "SELECT suffix, count(*) FROM domains WHERE norm_status='OK' AND suffix IS NOT NULL "
         "GROUP BY 1 ORDER BY 2 DESC LIMIT 60")).all()
     srcs = db.execute(text("SELECT id, domain FROM sources ORDER BY domain")).all()
     f = dict(q=q, status=status, zone=zone, min_dr=min_dr, min_sources=min_sources,
-             source_id=source_id, sort=sort)
+             source_id=source_id, sort=sort, dns=dns, pf=pf, reason=reason)
     return templates.TemplateResponse(request, "domains.html", {
         "rows": rows, "total": total, "page": page, "pages": max(1, -(-total // PAGE)),
-        "zones": zones, "srcs": srcs, "f": f, "nav": "domains",
+        "zones": zones, "srcs": srcs, "f": f, "nav": "domains", "REASON_LABELS": REASON_LABELS,
     })
 
 
@@ -72,4 +95,9 @@ def domain_detail(request: Request, domain_id: int, db: Session = Depends(get_db
                l.first_seen_at, l.last_seen_at, l.hosts
         FROM links l JOIN sources s ON s.id = l.source_id LEFT JOIN source_groups g ON g.id = s.group_id
         WHERE l.domain_id = :id ORDER BY l.dr DESC NULLS LAST, s.domain"""), {"id": domain_id}).mappings().all()
-    return templates.TemplateResponse(request, "domain_detail.html", {"d": d, "links": links, "nav": "domains"})
+    events = db.execute(text("""SELECT at, kind, from_state, to_state, run_id FROM domain_events
+                                WHERE domain_id = :id ORDER BY at DESC LIMIT 100"""), {"id": domain_id}).mappings().all()
+    zone = db.execute(text("SELECT wildcard, detail, checked_at FROM zone_state WHERE suffix = :s"),
+                      {"s": d["suffix"]}).mappings().first()
+    return templates.TemplateResponse(request, "domain_detail.html", {
+        "d": d, "links": links, "events": events, "zone": zone, "nav": "domains"})

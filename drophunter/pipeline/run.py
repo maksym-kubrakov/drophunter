@@ -1,0 +1,283 @@
+"""Прогін воронки: DNS → кандидати → префільтр. (Етапи M3+ додаються сюди ж.)
+
+Прогін можна зупинити й продовжити: уже перевірені в цьому прогоні домени
+(dns_checked_at ≥ started_at) не перевіряються вдруге.
+"""
+from __future__ import annotations
+
+import logging
+import time
+from datetime import datetime, timezone
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from drophunter import config, zones
+from drophunter.db import SessionLocal, pg_connect
+from drophunter.pipeline import dnscheck
+from drophunter.pipeline.prefilter import run_prefilter
+from drophunter.settings_store import all_settings
+
+log = logging.getLogger("drophunter.run")
+
+BATCH = 2000
+DEAD_STATES = ("NXDOMAIN", "NO_NS", "SERVFAIL")
+
+
+class Stopped(Exception):
+    pass
+
+
+class RunCtx:
+    def __init__(self, conn: psycopg.Connection, run_id: int):
+        self.conn = conn
+        self.id = run_id
+        row = conn.execute("SELECT stats, params, started_at FROM runs WHERE id=%s", (run_id,)).fetchone()
+        self.stats: dict = row[0] or {}
+        self.params: dict = row[1] or {}
+        self.started_at: datetime = row[2]
+        self._last_save = 0.0
+
+    def save(self, force: bool = False) -> None:
+        if force or time.monotonic() - self._last_save > 1.5:
+            self.conn.execute("UPDATE runs SET stats=%s WHERE id=%s", (Jsonb(self.stats), self.id))
+            self._last_save = time.monotonic()
+
+    def stage(self, name: str, **kw) -> None:
+        self.stats["stage"] = name
+        self.stats.setdefault("stages", {}).setdefault(name, {}).update(kw)
+        self.save(force=True)
+
+    def check_stop(self) -> None:
+        st = self.conn.execute("SELECT status FROM runs WHERE id=%s", (self.id,)).fetchone()[0]
+        if st == "stopping":
+            raise Stopped()
+
+    def status(self, status: str, error: str | None = None) -> None:
+        fin = datetime.now(timezone.utc) if status in ("done", "failed", "paused") else None
+        self.conn.execute("UPDATE runs SET status=%s, error=%s, finished_at=%s, stats=%s WHERE id=%s",
+                          (status, error, fin, Jsonb(self.stats), self.id))
+
+
+def _settings() -> dict:
+    with SessionLocal() as db:
+        return all_settings(db)
+
+
+def run_pipeline(run_id: int) -> None:
+    with pg_connect() as conn:
+        conn.autocommit = True
+        ctx = RunCtx(conn, run_id)
+        if conn.execute("SELECT status FROM runs WHERE id=%s", (run_id,)).fetchone()[0] == "stopping":
+            ctx.status("paused")
+            return
+        ctx.status("running")
+        s = _settings()
+        try:
+            if not ctx.params.get("only_prefilter"):
+                stage_dns(ctx, s)
+            stage_candidates(ctx)
+            ctx.stage("prefilter", status="running")
+            ctx.stage("prefilter", status="done", **run_prefilter(conn, s))
+            ctx.stats["funnel"] = funnel(conn)
+            ctx.stats["stage"] = "done"
+            ctx.status("done")
+        except Stopped:
+            ctx.stats["stage"] = "paused"
+            ctx.status("paused")
+            log.info("run %s paused", run_id)
+        except dnscheck.ControlsFailed as e:
+            ctx.status("failed", str(e))
+        except Exception as e:
+            log.exception("run %s failed", run_id)
+            ctx.status("failed", f"{type(e).__name__}: {e}")
+            raise
+
+
+# ---------- DNS ----------
+
+def _due_sql(force: bool) -> str:
+    base = "norm_status = 'OK' AND (dns_checked_at IS NULL OR dns_checked_at < %(started)s)"
+    if force:
+        return base
+    return base + """ AND (
+        dns_state IS NULL OR dns_state = 'ERROR'
+        OR (dns_state = 'ALIVE' AND dns_checked_at < now() - make_interval(days => %(ttl_alive)s))
+        OR (dns_state IN ('NXDOMAIN','NO_NS','SERVFAIL') AND dns_checked_at < now() - make_interval(days => %(ttl_dead)s))
+    )"""
+
+
+def make_checker(s: dict) -> dnscheck.DnsChecker:
+    return dnscheck.DnsChecker(config.DNS_RESOLVER, port=config.DNS_PORT, timeout=float(s["dns.timeout"]),
+                               attempts=int(s["dns.attempts"]), concurrency=int(s["dns.concurrency"]))
+
+
+def stage_dns(ctx: RunCtx, s: dict) -> None:
+    conn = ctx.conn
+    params = {"started": ctx.started_at, "ttl_alive": int(s["dns.ttl_alive_days"]),
+              "ttl_dead": int(s["dns.ttl_dead_days"])}
+    where = _due_sql(bool(ctx.params.get("force_dns")))
+    ctx.stage("dns", status="controls")
+
+    try:
+        checker = make_checker(s)
+    except OSError as e:
+        raise dnscheck.ControlsFailed(f"DNS-резолвер «{config.DNS_RESOLVER}» недоступний: {e}") from e
+    ctrl = dnscheck.run_async(dnscheck.run_controls(checker, **zones.dns_controls()))
+    ctx.stage("dns", controls=ctrl.lines)
+    if not ctrl.ok:
+        raise dnscheck.ControlsFailed(
+            "Контрольні DNS-запити не пройшли — DNS підмінений (провайдер/VPN) або резолвер не працює. "
+            "Прогін зупинено, щоб не отримати хибних «вільних». " + " · ".join(ctrl.lines))
+
+    stage_wildcards(ctx, checker, s)
+    stage_sources_dns(ctx, checker)
+
+    total = conn.execute(f"SELECT count(*) FROM domains WHERE {where}", params).fetchone()[0]
+    st = ctx.stats["stages"]["dns"]
+    st.setdefault("done", 0)
+    st.setdefault("states", {})
+    st["total"] = total + st["done"]
+    ctx.stage("dns", status="running")
+    last_id = 0
+    while True:
+        ctx.check_stop()
+        rows = conn.execute(
+            f"SELECT id, name FROM domains WHERE {where} AND id > %(last)s ORDER BY id LIMIT {BATCH}",
+            {**params, "last": last_id}).fetchall()
+        if not rows:
+            break
+        last_id = rows[-1][0]
+        results = dnscheck.run_async(checker.check_many([r[1] for r in rows]))
+        write_dns(conn, ctx.id, [(i, results[n]) for i, n in rows])
+        for r in results.values():
+            st["states"][r.state] = st["states"].get(r.state, 0) + 1
+        st["done"] += len(rows)
+        ctx.save()
+    ctx.stage("dns", status="done")
+
+
+def write_dns(conn: psycopg.Connection, run_id: int, items: list[tuple[int, dnscheck.DnsResult]]) -> None:
+    with conn.transaction():
+        conn.execute("CREATE TEMP TABLE tmp_dns (id bigint, state text, detail text) ON COMMIT DROP")
+        with conn.cursor().copy("COPY tmp_dns FROM STDIN") as copy:
+            for i, r in items:
+                copy.write_row((i, r.state, r.detail))
+        # історія переходів (без шуму від тимчасових ERROR)
+        conn.execute("""
+            INSERT INTO domain_events (domain_id, kind, from_state, to_state, run_id)
+            SELECT d.id, 'dns', d.dns_state, t.state, %s FROM domains d JOIN tmp_dns t ON t.id = d.id
+            WHERE d.dns_state IS NOT NULL AND d.dns_state <> t.state
+              AND d.dns_state <> 'ERROR' AND t.state <> 'ERROR'""", (run_id,))
+        conn.execute("""
+            UPDATE domains d SET dns_state = t.state, dns_detail = t.detail, dns_checked_at = now(),
+                   dns_changed_at = CASE WHEN d.dns_state IS DISTINCT FROM t.state THEN now() ELSE d.dns_changed_at END
+            FROM tmp_dns t WHERE d.id = t.id""")
+
+
+def stage_wildcards(ctx: RunCtx, checker: dnscheck.DnsChecker, s: dict) -> None:
+    conn = ctx.conn
+    stale = conn.execute("""
+        SELECT DISTINCT d.suffix FROM domains d
+        LEFT JOIN zone_state z ON z.suffix = d.suffix
+        WHERE d.norm_status = 'OK' AND d.suffix IS NOT NULL
+          AND (z.suffix IS NULL OR z.checked_at < now() - make_interval(hours => %s))""",
+        (int(s["dns.wildcard_ttl_hours"]),)).fetchall()
+    suffixes = [r[0] for r in stale]
+    ctx.stage("dns", status="wildcards", wildcard_checked=len(suffixes))
+
+    async def all_zones():
+        import asyncio
+        sem = asyncio.Semaphore(20)
+
+        async def one(sfx):
+            async with sem:
+                return sfx, await dnscheck.detect_wildcard(checker, sfx)
+        return await asyncio.gather(*(one(x) for x in suffixes))
+
+    for sfx, (wild, detail) in dnscheck.run_async(all_zones()):
+        conn.execute("""INSERT INTO zone_state (suffix, wildcard, detail, checked_at) VALUES (%s,%s,%s,now())
+                        ON CONFLICT (suffix) DO UPDATE SET wildcard=EXCLUDED.wildcard, detail=EXCLUDED.detail,
+                        checked_at=now()""", (sfx, wild, detail))
+    wild = [r[0] for r in conn.execute("SELECT suffix FROM zone_state WHERE wildcard ORDER BY 1")]
+    ctx.stage("dns", wildcard_zones=wild)
+
+
+def stage_sources_dns(ctx: RunCtx, checker: dnscheck.DnsChecker) -> None:
+    """IP і NS сайтів-джерел — для підказок «мережа видань»."""
+    conn = ctx.conn
+    srcs = conn.execute("""SELECT id, domain FROM sources WHERE dns_info IS NULL
+                           OR (dns_info->>'checked_at')::timestamptz < now() - interval '7 days'""").fetchall()
+    if not srcs:
+        return
+    import dns.rdatatype
+
+    async def info(name):
+        out = {}
+        for rtype, key in ((dns.rdatatype.NS, "ns"), (dns.rdatatype.A, "a")):
+            try:
+                ans = await checker.resolver.resolve(name, rtype, raise_on_no_answer=False)
+                out[key] = sorted(str(r).rstrip(".").lower() for r in (ans.rrset or []))
+            except Exception:  # noqa: BLE001
+                out[key] = []
+        return out
+
+    async def run_all():
+        import asyncio
+        return await asyncio.gather(*(info(d) for _, d in srcs))
+
+    now = datetime.now(timezone.utc).isoformat()
+    for (sid, _), inf in zip(srcs, dnscheck.run_async(run_all())):
+        conn.execute("UPDATE sources SET dns_info=%s WHERE id=%s", (Jsonb({**inf, "checked_at": now}), sid))
+
+
+# ---------- кандидати ----------
+
+def stage_candidates(ctx: RunCtx) -> None:
+    """dns_candidate за правилами зон (config/zones.yaml) + wildcard-зони."""
+    conn = ctx.conn
+    ctx.stage("candidates", status="running")
+    zones.load.cache_clear()
+    wild = {r[0] for r in conn.execute("SELECT suffix FROM zone_state WHERE wildcard")}
+    suffixes = [r[0] for r in conn.execute(
+        "SELECT DISTINCT suffix FROM domains WHERE norm_status='OK' AND dns_state IS NOT NULL")]
+    groups: dict[tuple, list[str]] = {}
+    for sfx in suffixes:
+        if sfx in wild:
+            continue
+        groups.setdefault(tuple(zones.candidate_states(sfx)), []).append(sfx)
+    with conn.transaction():
+        for states, sfxs in groups.items():
+            conn.execute("""UPDATE domains SET dns_candidate = (dns_state = ANY(%(st)s))
+                            WHERE norm_status='OK' AND dns_state IS NOT NULL AND suffix = ANY(%(sf)s)
+                              AND dns_candidate IS DISTINCT FROM (dns_state = ANY(%(st)s))""",
+                         {"st": list(states), "sf": sfxs})
+        if wild:
+            # у wildcard-зонах DNS нічого не каже → усі домени зони йдуть далі (крім ще не перевірених)
+            conn.execute("""UPDATE domains SET dns_candidate = TRUE
+                            WHERE norm_status='OK' AND dns_state IS NOT NULL AND dns_state <> 'ERROR'
+                              AND suffix = ANY(%s) AND dns_candidate IS NOT TRUE""", (list(wild),))
+        conn.execute("UPDATE domains SET dns_candidate = NULL WHERE dns_candidate IS NOT NULL AND norm_status <> 'OK'")
+    n = conn.execute("SELECT count(*) FROM domains WHERE dns_candidate").fetchone()[0]
+    ctx.stage("candidates", status="done", candidates=n)
+
+
+# ---------- підсумок ----------
+
+def funnel(conn: psycopg.Connection) -> list[dict]:
+    q = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+    return [
+        {"key": "universe", "label": "Всесвіт (усі рядки)", "n": q("SELECT count(*) FROM domains")},
+        {"key": "ok", "label": "Нормальні домени", "n": q("SELECT count(*) FROM domains WHERE norm_status='OK'"),
+         "link": "/domains?status=OK"},
+        {"key": "dns_checked", "label": "Перевірено DNS",
+         "n": q("SELECT count(*) FROM domains WHERE norm_status='OK' AND dns_state IS NOT NULL AND dns_state <> 'ERROR'"),
+         "link": "/domains?dns=checked"},
+        {"key": "dead", "label": "Не працюють (NXDOMAIN / NO_NS / SERVFAIL)",
+         "n": q("SELECT count(*) FROM domains WHERE norm_status='OK' AND dns_state IN ('NXDOMAIN','NO_NS','SERVFAIL')"),
+         "link": "/domains?dns=dead"},
+        {"key": "candidates", "label": "Кандидати на «вільний»", "n": q("SELECT count(*) FROM domains WHERE dns_candidate"),
+         "link": "/domains?dns=candidate"},
+        {"key": "passed", "label": "Пройшли префільтр → на перевірку доступності (M3)",
+         "n": q("SELECT count(*) FROM domains WHERE prefilter_state='PASS'"), "link": "/domains?pf=PASS"},
+    ]

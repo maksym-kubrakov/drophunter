@@ -16,6 +16,17 @@
   <select name="source_id"><option value="">Усі джерела</option>
     {% for s in srcs %}<option value="{{ s.id }}" {% if f.source_id == s.id|string %}selected{% endif %}>{{ s.domain }}</option>{% endfor %}
   </select>
+  <select name="dns"><option value="">DNS: усі</option>
+    {% for v, l in [('never','ще не перевірені'),('checked','перевірені'),('dead','не працюють'),('candidate','кандидати на «вільний»'),
+                    ('ALIVE','ALIVE'),('NXDOMAIN','NXDOMAIN'),('NO_NS','NO_NS'),('SERVFAIL','SERVFAIL'),('ERROR','ERROR')] %}
+      <option value="{{ v }}" {% if f.dns == v %}selected{% endif %}>DNS: {{ l }}</option>{% endfor %}
+  </select>
+  <select name="pf"><option value="">Префільтр: усі</option>
+    {% for v, l in [('PASS','пройшли'),('FAIL','відсіяні'),('BIN','кошик (зона)'),('all','оцінені')] %}
+      <option value="{{ v }}" {% if f.pf == v %}selected{% endif %}>Префільтр: {{ l }}</option>{% endfor %}
+  </select>
+  {% if f.reason %}<input type="hidden" name="reason" value="{{ f.reason }}"><span class="badge err">{{ REASON_LABELS.get(f.reason, f.reason) }}
+    <a href="?{{ dict(f, reason='')|urlencode }}">✕</a></span>{% endif %}
   <input name="min_dr" value="{{ f.min_dr }}" placeholder="DR від" size="5">
   <input name="min_sources" value="{{ f.min_sources }}" placeholder="Джерел від" size="5">
   <select name="sort">
@@ -28,7 +39,7 @@
 </form>
 <div class="overflow-auto">
 <table class="compact">
-  <thead><tr><th>Домен</th><th>Зона</th><th>Стан</th><th class="r">Макс. DR (CSV)</th><th class="r">Джерел</th><th>Додано</th></tr></thead>
+  <thead><tr><th>Домен</th><th>Зона</th><th>Стан</th><th class="r">Макс. DR (CSV)</th><th class="r">Джерел</th><th>DNS</th><th>Префільтр</th><th>Додано</th></tr></thead>
   <tbody>
   {% for r in rows %}
     <tr>
@@ -38,9 +49,14 @@
         {% if r.norm_reason %}<small class="muted">{{ r.norm_reason }}</small>{% endif %}</td>
       <td class="r">{{ r.max_dr|num }}</td>
       <td class="r">{{ r.sources_count }}</td>
+      <td>{% if r.dns_state %}<span class="badge {{ 'done' if r.dns_state == 'ALIVE' else ('err' if r.dns_candidate else 'muted') }}"
+            title="перевірено {{ r.dns_checked_at|dt }}">{{ r.dns_state }}</span>{% else %}<small class="muted">—</small>{% endif %}</td>
+      <td>{% if r.prefilter_state %}<span class="badge {{ PF_STATUS[r.prefilter_state][1] }}">{{ PF_STATUS[r.prefilter_state][0] }}</span>
+            {% for reason in r.prefilter_reasons or [] %}<br><small class="muted">{{ reason.split('|', 1)[-1] }}</small>{% endfor %}
+          {% else %}<small class="muted">—</small>{% endif %}</td>
       <td>{{ r.created_at|dt('%Y-%m-%d') }}</td>
     </tr>
-  {% else %}<tr><td colspan="6" class="muted">Нічого не знайдено.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="8" class="muted">Нічого не знайдено.</td></tr>{% endfor %}
   </tbody>
 </table>
 </div>

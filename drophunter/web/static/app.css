@@ -43,3 +43,11 @@ input.tiny, select.tiny { padding: .15rem .4rem; height: auto; margin: 0; font-s
 .login { max-width: 420px; margin-top: 10vh; }
 form.filters input, form.filters select, form.filters button { width: auto; margin: 0; }
 form.row input, form.row select, form.row button { margin-bottom: 0; }
+.run-head { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem; }
+.badge.big { font-size: 1em; padding: .25rem .7rem; }
+ul.plain { list-style: none; padding-left: 0; font-size: .9em; }
+.funnel-row { display: grid; grid-template-columns: 260px 1fr 90px; gap: .6rem; align-items: center; margin: .35rem 0; font-size: .92em; }
+.funnel-bar { background: #eef2f6; border-radius: .25rem; height: 1.3rem; overflow: hidden; }
+.funnel-bar span { display: block; height: 100%; background: #1976d2; border-radius: .25rem; }
+.funnel-n { text-align: right; font-weight: 600; }
+.reasons { margin: 0; padding-left: 1rem; font-size: .85em; }

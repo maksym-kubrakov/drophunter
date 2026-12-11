@@ -32,10 +32,29 @@
 </table>
 </div>
 
+{% if hints %}
+<h3>Підказки: можливі мережі видань (за DNS джерел)</h3>
+<p class="muted"><small>Джерела з однаковими NS-серверами або спільною IP-адресою часто належать одній мережі (або сидять на одному хостингу/CDN — перевірте).
+  Оновлюються під час прогону.</small></p>
+<table class="compact">
+  <thead><tr><th>Спільне</th><th>Джерела</th><th></th></tr></thead><tbody>
+  {% for h in hints %}
+    <tr><td><small>{{ h.kind }}: {{ h.value }}</small></td>
+      <td>{{ h.members|map(attribute='domain')|join(', ') }}</td>
+      <td>{% if h.already %}<small class="muted">уже в одній мережі</small>{% else %}
+        <form method="post" action="/sources/groups/from-hint" class="row">
+          {% for m in h.members %}<input type="hidden" name="source_ids" value="{{ m.id }}">{% endfor %}
+          <input name="name" placeholder="Назва мережі" class="tiny" required list="group-names">
+          <button class="small secondary">Об'єднати</button></form>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody></table>
+<datalist id="group-names">{% for g in groups %}<option value="{{ g.name }}">{% endfor %}</datalist>
+{% endif %}
+
 <div class="grid2">
 <section>
   <h3>Мережі видань</h3>
-  <p class="muted"><small>Напр. «Polska Press». Якщо домен лінкують лише сайти однієї мережі — це, ймовірно, шаблонне посилання з футера (використовується з етапу M2).</small></p>
+  <p class="muted"><small>Напр. «Polska Press». Якщо домен лінкують лише сайти однієї мережі — це, ймовірно, шаблонне посилання з футера (використовується префільтром).</small></p>
   <ul>
   {% for g in groups %}
     <li>{{ g.name }} <small class="muted">({{ group_sizes.get(g.id, 0) }} джерел)</small>

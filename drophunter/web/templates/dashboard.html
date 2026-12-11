@@ -33,8 +33,13 @@
   <p>У черзі: <b>{{ d.jobs.get('todo', 0) }}</b> · виконуються: <b>{{ d.jobs.get('doing', 0) }}</b>
     · з помилкою: <b class="{{ 'err-text' if d.jobs.get('failed') }}">{{ d.jobs.get('failed', 0) }}</b></p>
   <p class="muted">Якщо задачі довго «в черзі» — перевірте, що працює воркер: <code>docker compose logs -f worker</code></p>
-  <h3>Далі</h3>
-  <p class="muted">DNS-перевірка, префільтр, перевірка доступності, Ahrefs, скор і Wayback з'являться на етапах M2–M6.</p>
+  <h3>Прогін</h3>
+  {% if d.active_run %}<p class="msg warn">Іде прогін <a href="/runs/{{ d.active_run.id }}">№{{ d.active_run.id }}</a>…</p>{% endif %}
+  {% if d.last_run %}
+    <p>Останній повний прогін: <a href="/runs/{{ d.last_run.id }}">№{{ d.last_run.id }}</a>, {{ d.last_run.finished_at|dt }} ({{ d.last_run.finished_at|ago }}).</p>
+    <p>Зараз на перевірку доступності чекають <a href="/domains?pf=PASS"><b>{{ d.pf_pass|num }}</b></a> доменів (етап M3).</p>
+  {% else %}<p>Прогонів ще не було. <a href="/runs">Запустити →</a></p>{% endif %}
+  <p class="muted"><small>Перевірка доступності, Ahrefs, скор і Wayback з'являться на етапах M3–M6.</small></p>
 </section>
 </div>
 {% endblock %}

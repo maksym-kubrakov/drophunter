@@ -33,6 +33,10 @@ def dashboard(request: Request, db: Session = Depends(get_db)):
             "SELECT u.id, u.filename, u.source_domain, u.status, u.imported_at, "
             "(u.stats->>'imported_new_domains')::int AS new_domains "
             "FROM uploads u ORDER BY u.id DESC LIMIT 8").all(),
+        "last_run": q("SELECT id, status, finished_at, stats FROM runs WHERE status='done' "
+                      "AND NOT coalesce((params->>'only_prefilter')::bool, false) ORDER BY id DESC LIMIT 1").first(),
+        "active_run": q("SELECT id, status FROM runs WHERE status IN ('queued','running','stopping') ORDER BY id DESC LIMIT 1").first(),
+        "pf_pass": q("SELECT count(*) FROM domains WHERE prefilter_state='PASS'").scalar(),
         "jobs": dict(q("SELECT status::text, count(*) FROM procrastinate_jobs "
                        "WHERE status IN ('todo','doing','failed') GROUP BY 1").all()),
     }

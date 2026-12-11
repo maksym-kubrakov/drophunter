@@ -13,6 +13,31 @@
   <a href="https://app.ahrefs.com/site-explorer/overview/v2/subdomains/live?target={{ d.name }}" target="_blank" rel="noopener noreferrer">Ahrefs ↗</a>
 </p>
 {% endif %}
+<div class="grid2">
+<section>
+  <h3>DNS</h3>
+  {% if d.dns_state %}
+    <p><span class="badge {{ 'done' if d.dns_state == 'ALIVE' else ('err' if d.dns_candidate else 'muted') }}">{{ DNS_LABELS.get(d.dns_state, d.dns_state) }}</span>
+      {% if d.dns_candidate %}<b>кандидат на «вільний»</b>{% endif %}</p>
+    <p><small>Перевірено: {{ d.dns_checked_at|dt }} · стан змінився: {{ d.dns_changed_at|dt }}{% if d.dns_detail %} · {{ d.dns_detail }}{% endif %}</small></p>
+    {% if zone and zone.wildcard %}<p class="msg warn">Зона .{{ d.suffix }} — wildcard: DNS для неї неінформативний.</p>{% endif %}
+  {% else %}<p class="muted">Ще не перевірявся.</p>{% endif %}
+</section>
+<section>
+  <h3>Префільтр</h3>
+  {% if d.prefilter_state %}
+    <p><span class="badge {{ PF_STATUS[d.prefilter_state][1] }}">{{ PF_STATUS[d.prefilter_state][0] }}</span> <small>{{ d.prefilter_at|dt }}</small></p>
+    <ul>{% for r in d.prefilter_reasons or [] %}<li>{{ r.split('|', 1)[-1] }}</li>{% endfor %}</ul>
+  {% else %}<p class="muted">Не оцінювався (оцінюються лише кандидати на «вільний»).</p>{% endif %}
+</section>
+</div>
+{% if events %}
+<h3>Історія змін</h3>
+<table class="compact"><thead><tr><th>Коли</th><th>Що</th><th>Було</th><th>Стало</th><th>Прогін</th></tr></thead><tbody>
+{% for e in events %}<tr><td>{{ e.at|dt }}</td><td>{{ e.kind }}</td><td>{{ e.from_state or '—' }}</td><td>{{ e.to_state or '—' }}</td>
+  <td>{% if e.run_id %}<a href="/runs/{{ e.run_id }}">№{{ e.run_id }}</a>{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
 <h3>Звідки лінкують</h3>
 <div class="overflow-auto">
 <table class="compact">
@@ -29,5 +54,5 @@
   </tbody>
 </table>
 </div>
-<p class="muted">Історія DNS/доступності, метрики Ahrefs, Wayback і нотатки з'являться тут на наступних етапах.</p>
+<p class="muted">Перевірка доступності, метрики Ahrefs, Wayback і нотатки з'являться тут на наступних етапах.</p>
 {% endblock %}

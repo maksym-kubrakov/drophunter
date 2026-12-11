@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Спам-словник{% endblock %}
+{% block content %}
+<p><a href="/settings">← Налаштування</a></p>
+<h2>Спам-словник</h2>
+<p class="muted">Патерни перевіряються на назві домену без зони (для <code>satriahoki88.com</code> — <code>satriahoki88</code>).
+  <b>Підрядок</b> — простий збіг частини назви; <b>regex</b> — регулярний вираз (Python). Зміни застосуються в наступному прогоні
+  або через «Прогін → лише переграти префільтр».</p>
+{% if error %}<p class="msg err">{{ error }}</p>{% endif %}
+
+<article>
+  <form hx-post="/settings/spam/test" hx-target="#spam-test" hx-trigger="submit, input changed delay:400ms from:#test-domain" class="row">
+    <label>Перевірити домен <input id="test-domain" name="domain" placeholder="satriahoki88.com"></label>
+  </form>
+  <div id="spam-test"></div>
+</article>
+
+<table class="compact">
+  <thead><tr><th>Категорія</th><th>Патерн</th><th>Тип</th><th>Нотатка</th><th>Активний</th><th></th></tr></thead>
+  <tbody>
+  {% for p in rows %}
+    <tr {% if not p.active %}class="muted"{% endif %}>
+      <td>{{ p.category }}</td><td><code>{{ p.pattern }}</code></td><td>{{ 'regex' if p.kind == 'regex' else 'підрядок' }}</td>
+      <td><small>{{ p.note or '' }}</small></td>
+      <td><form method="post" action="/settings/spam/{{ p.id }}/toggle" class="inline"><button class="link">{{ 'так' if p.active else 'ні' }}</button></form></td>
+      <td><form method="post" action="/settings/spam/{{ p.id }}/delete" class="inline" onsubmit="return confirm('Видалити патерн?')"><button class="link">видалити</button></form></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h3>Додати патерн</h3>
+<form method="post" action="/settings/spam/add" class="row">
+  <label>Патерн <input name="pattern" required></label>
+  <label>Тип <select name="kind"><option value="substring">підрядок</option><option value="regex">regex</option></select></label>
+  <label>Категорія <input name="category" value="спам" list="cats"></label>
+  <datalist id="cats">{% for c in rows|map(attribute='category')|unique %}<option value="{{ c }}">{% endfor %}</datalist>
+  <label>Нотатка <input name="note"></label>
+  <button type="submit">Додати</button>
+</form>
+{% endblock %}

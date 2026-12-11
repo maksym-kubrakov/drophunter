@@ -23,6 +23,46 @@ def _rows(db: Session):
         ORDER BY s.geo NULLS LAST, s.domain""")).all()
 
 
+def network_hints(db: Session) -> list[dict]:
+    """Підказки «можлива мережа видань»: джерела з однаковим набором NS або спільною IP-адресою.
+    Однакова пара NS у Cloudflare (напр. ada/bob.ns.cloudflare.com) = один акаунт — сильний сигнал."""
+    rows = db.execute(text("SELECT id, domain, group_id, dns_info FROM sources WHERE dns_info IS NOT NULL")).all()
+    by_key: dict[tuple, list] = {}
+    for r in rows:
+        info = r.dns_info or {}
+        if info.get("ns"):
+            by_key.setdefault(("NS", ", ".join(info["ns"])), []).append(r)
+        for ip in info.get("a") or []:
+            by_key.setdefault(("IP", ip), []).append(r)
+    hints, seen = [], set()
+    for (kind, val), members in sorted(by_key.items(), key=lambda kv: -len(kv[1])):
+        ids = frozenset(m.id for m in members)
+        if len(ids) < 2 or ids in seen:
+            continue
+        seen.add(ids)
+        groups = {m.group_id for m in members}
+        hints.append({"kind": kind, "value": val, "members": members,
+                      "already": len(groups) == 1 and None not in groups})
+    return hints[:30]
+
+
+@router.post("/groups/from-hint")
+async def group_from_hint(request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
+    name = str(form.get("name", "")).strip()[:128]
+    ids = [int(x) for x in form.getlist("source_ids") if str(x).isdigit()]
+    if name and ids:
+        g = db.scalar(select(SourceGroup).where(SourceGroup.name == name))
+        if g is None:
+            g = SourceGroup(name=name)
+            db.add(g)
+            db.flush()
+        for s in db.scalars(select(Source).where(Source.id.in_(ids))).all():
+            s.group_id = g.id
+        db.commit()
+    return RedirectResponse("/sources", status_code=303)
+
+
 @router.get("", response_class=HTMLResponse)
 def sources_page(request: Request, db: Session = Depends(get_db)):
     groups = db.scalars(select(SourceGroup).order_by(SourceGroup.name)).all()
@@ -30,6 +70,7 @@ def sources_page(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "sources.html", {
         "rows": _rows(db), "groups": groups, "group_sizes": group_sizes,
         "stale_days": int(get_setting(db, "sources.stale_days")), "nav": "sources",
+        "hints": network_hints(db),
     })
 
 
