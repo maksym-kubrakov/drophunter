@@ -11,7 +11,8 @@
 # max_cooldown — найдовша пауза (с), trip_after — скільки помилок поспіль вмикають паузу.
 services:
   verisign:   {rate: 8,    burst: 16, concurrency: 8, cooldown: 60,  max_cooldown: 1800, trip_after: 5}
-  nask_rdap:  {rate: 0.5,  burst: 3,  concurrency: 1, cooldown: 900, max_cooldown: 21600, trip_after: 3}
+  # NASK: 2026-12-11 отримали 429 після ~20 запитів за 35 с (0.5/с, burst 3) — повільніше, без «сплесків»
+  nask_rdap:  {rate: 0.3,  burst: 1,  concurrency: 1, cooldown: 900, max_cooldown: 21600, trip_after: 3}
   rdap:       {rate: 2,    burst: 4,  concurrency: 3, cooldown: 120, max_cooldown: 3600, trip_after: 5}   # на кожен сервер окремо
   whois:      {rate: 0.5,  burst: 2,  concurrency: 1, cooldown: 300, max_cooldown: 7200, trip_after: 4}   # на кожен сервер окремо
   nask_list:  {rate: 1,    burst: 1,  concurrency: 1, cooldown: 600, max_cooldown: 7200, trip_after: 3}

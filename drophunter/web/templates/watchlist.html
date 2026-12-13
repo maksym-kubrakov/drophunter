@@ -1,18 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Watchlist{% endblock %}
 {% block content %}
-<div class="page-head">
-  <div><h2>Watchlist</h2>
-    <p>Домени, які зареєстровані, але не продовжені: знято з DNS, redemption period або pending delete.
-      Їх перевіряємо щодня — щойно реєстр звільнить, статус зміниться на «Вільний».</p></div>
-</div>
+{% from "partials/section_tabs.html" import results_tabs, settings_tabs %}
+<div class="page-head"><div><h2>Результати</h2></div></div>
+{{ results_tabs('soon') }}
+<p class="lead muted">Зареєстровані, але не продовжені — можуть звільнитися найближчим часом.</p>
 
 <div class="panel">
   <div class="panel-head">
     <div><h3>Список NASK: .pl, призначені до видалення</h3>
-      <p class="muted" style="margin:.3rem 0 0"><small>NASK щодня публікує домени, призначені до видалення з реєстру (не продовжені). Перевірка показала:
-        вони ще зареєстровані, звільняться орієнтовно в дату закінчення терміну (~4 тижні). Список завантажується щоранку,
-        збіги з вашими доменами одразу перевіряються в реєстрі.</small></p></div>
+      <p class="muted" style="margin:.3rem 0 0"><small>Щоденний список NASK доменів, що звільняться приблизно за 4 тижні.</small></p></div>
     <form method="post" action="/watchlist/nask"><button class="small ghost">↻ Завантажити зараз</button></form>
   </div>
   {% if queued %}<p class="msg info">Поставлено в чергу — оновіть сторінку за хвилину.</p>{% endif %}

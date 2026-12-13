@@ -1,32 +1,18 @@
 {% extends "base.html" %}
 {% block title %}Результати{% endblock %}
 {% block content %}
+{% from "partials/section_tabs.html" import results_tabs, settings_tabs %}
 {% macro tab(key, label, n) %}
   <a class="tab" href="?{{ dict(tab=key, sort=('expires' if key == 'soon' else 'score'))|urlencode }}" {% if f.tab == key %}aria-current="true"{% endif %}>{{ label }} <span class="n">{{ n|num }}</span></a>
 {% endmacro %}
 
 <div class="page-head">
-  <div><h2>Результати</h2>
-    <p>Вільні й «скоро звільняться» домени, відсортовані за скором. Наведіть на скор чи плашку — побачите, <b>чому</b>.
-      Позначайте домени статусами — так список лишається робочим.</p></div>
+  <div><h2>Результати</h2></div>
   <div class="head-actions">
-    <a class="button ghost small" href="/results.csv?{{ qs }}" title="Усі рядки з поточними фільтрами">⇩ CSV</a>
-    <form method="post" action="/results/rescore" class="inline"><button class="ghost small" title="Після зміни ваг у Налаштуваннях">↻ Перерахувати скор</button></form>
+    <a class="button ghost small" href="/results.csv?{{ qs }}" title="Завантажити всі рядки з поточними фільтрами">⇩ CSV</a>
   </div>
 </div>
-
-{% if no_ahrefs %}
-<p class="msg info">{{ no_ahrefs|num }} вільних доменів ще без метрик Ahrefs — їхній скор рахується лише з CSV (плашка «🗂 Мало даних»).
-  Метрики підтягне <a href="/runs">прогін</a> (з вашим підтвердженням витрат).</p>
-{% endif %}
-
-<nav class="tabs">
-  {{ tab('free', 'Вільні', counts.free) }}
-  {{ tab('soon', 'Скоро звільняться', counts.soon) }}
-  {{ tab('mine', 'З моїм статусом', counts.mine) }}
-  {{ tab('all', 'Усі', counts.all) }}
-</nav>
-
+{{ results_tabs('mine' if f.tab == 'mine' else 'free') }}
 <div class="chips-row">
   <a class="chip {% if not f.badge %}on{% endif %}" href="?{{ dict(f, badge='')|urlencode }}">Усі плашки</a>
   {% for k, label in BADGES.items() if badge_counts.get(k) %}
@@ -42,6 +28,13 @@
       {% for v, l in [('score','скор ↓'),('dr','DR ↓'),('rd','dofollow-донори ↓'),('traffic','трафік ↓'),('expires','термін реєстрації ↑'),('name','назва А→Я')] %}
         <option value="{{ v }}" {% if f.sort == v %}selected{% endif %}>Сортувати: {{ l }}</option>{% endfor %}
     </select>
+    <span class="spacer"></span>
+    <span class="count">{{ total|num }} знайдено</span>
+  </div>
+  {% set nf = (1 if f.zone else 0) + (1 if f.status else 0) + (1 if f.min_score else 0) %}
+  <details class="more" {% if nf %}open{% endif %}>
+    <summary>Фільтри{% if nf %} · активних: {{ nf }}{% endif %}</summary>
+    <div class="filters">
     <select name="zone" aria-label="Зона"><option value="">Усі зони</option>
       {% for z, c in zones %}<option value="{{ z }}" {% if f.zone == z %}selected{% endif %}>.{{ z }} ({{ c }})</option>{% endfor %}
     </select>
@@ -52,11 +45,10 @@
       <option value="any" {% if f.status == 'any' %}selected{% endif %}>Будь-який (з відхиленими)</option>
     </select>
     <input name="min_score" value="{{ f.min_score }}" placeholder="Скор від" size="6" inputmode="numeric" aria-label="Скор від">
-    <span class="spacer"></span>
-    <span class="count">{{ total|num }} знайдено</span>
-  </div>
-</form>
+    </div>
 
+  </details>
+</form>
 <div class="views-row">
   {% for v in views %}<span class="chip"><a href="/results?{{ v.qs }}">★ {{ v.name }}</a>
     <form method="post" action="/results/views/delete" class="inline"><input type="hidden" name="name" value="{{ v.name }}"><button class="x" title="Видалити вигляд">✕</button></form></span>{% endfor %}
@@ -65,6 +57,8 @@
       <input name="name" placeholder="Назва, напр. «.pl з DR 30+»" required maxlength="40"><button class="small">Зберегти</button></form>
   </details>
 </div>
+
+
 
 <form method="post" action="/results/bulk" id="bulk">
 <input type="hidden" name="back" value="/results?{{ qs }}">
@@ -81,8 +75,9 @@
 <table class="compact results">
   <thead><tr>
     <th class="cb"><input type="checkbox" data-check-all aria-label="Вибрати всі"></th>
-    <th>Домен</th><th class="r">Скор</th><th>Плашки</th><th class="r">DR</th><th class="r" title="Dofollow-донори (усі донори)">Донори</th>
-    <th class="r">Трафік</th><th>Доступність</th><th>Мій статус</th>
+    <th>Домен</th><th class="r">Скор</th><th>Плашки</th><th class="r">DR</th>
+    {% if has_ahrefs %}<th class="r" title="Dofollow-донори (усі донори)">Донори</th><th class="r">Трафік</th>{% endif %}
+    {% if show_avail %}<th>Доступність</th>{% endif %}<th>Мій статус</th>
   </tr></thead>
   <tbody>
   {% for r in rows %}
@@ -100,15 +95,17 @@
 {% endfor %}">{{ r.score }}</span>{% endif %}</td>
       <td class="wrap">{% for b in r.badges or [] %}<span class="pill-badge b-{{ b }}" title="{{ (r.badge_why or {}).get(b, '') }}">{{ BADGES[b] }}</span>{% endfor %}</td>
       <td class="r">{% if r.ah_dr is not none %}<b>{{ r.ah_dr|num }}</b>{% else %}<span class="muted" title="DR з CSV (ще без Ahrefs)">{{ r.max_dr|num }}*</span>{% endif %}</td>
+      {% if has_ahrefs %}
       <td class="r">{% if r.ah_fetched_at %}<b>{{ r.ah_refdomains_dofollow|num }}</b> <span class="muted">({{ r.ah_refdomains|num }})</span>{% else %}<span class="muted">—</span>{% endif %}</td>
       <td class="r">{% if r.ah_fetched_at %}{{ r.ah_traffic|num }}{% else %}<span class="muted">—</span>{% endif %}</td>
-      <td>{% if r.avail_status %}<span class="badge {{ AVAIL_STATUS[r.avail_status][1] }}">{{ AVAIL_STATUS[r.avail_status][0] }}</span>
-        {% if r.avail_status == 'SOON_FREE' and r.avail_expires_at %}<span class="reason">до {{ r.avail_expires_at|dt('%Y-%m-%d') }}</span>{% endif %}{% endif %}</td>
+      {% endif %}
+      {% if show_avail %}<td>{% if r.avail_status %}<span class="badge {{ AVAIL_STATUS[r.avail_status][1] }}">{{ AVAIL_STATUS[r.avail_status][0] }}</span>
+        {% if r.avail_status == 'SOON_FREE' and r.avail_expires_at %}<span class="reason">до {{ r.avail_expires_at|dt('%Y-%m-%d') }}</span>{% endif %}{% endif %}</td>{% endif %}
       <td>{% if r.user_status %}<span class="badge us-{{ r.user_status }}">{{ USER_STATUS[r.user_status] }}</span>{% endif %}
         {% if r.notes %}<span class="note-mark" title="{{ r.notes }}">✎</span>{% endif %}</td>
     </tr>
   {% else %}
-    <tr><td colspan="9" class="empty">
+    <tr><td colspan="10" class="empty">
       {% if f.tab == 'free' and not counts.free %}Вільних доменів поки немає — запустіть <a href="/runs">прогін</a>.
       {% elif f.tab == 'mine' %}Ви ще не позначили жодного домену. Виберіть рядки галочками й застосуйте статус.
       {% else %}Нічого не знайдено з цими фільтрами. <a href="/results?tab={{ f.tab }}">Скинути</a>{% endif %}
@@ -118,7 +115,7 @@
 </table>
 </div>
 </form>
-<p class="muted"><small>* — DR з CSV-вигрузки (Ahrefs-метрик ще немає). Донори: dofollow (усього).</small></p>
+<p class="muted"><small>* — DR з CSV-вигрузки (метрик Ahrefs ще немає).</small></p>
 
 {% if pages > 1 %}
 <nav class="pager">

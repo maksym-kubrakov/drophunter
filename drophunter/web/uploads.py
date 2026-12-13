@@ -19,7 +19,7 @@ from drophunter.web.templating import templates
 log = logging.getLogger("drophunter.web.uploads")
 router = APIRouter(prefix="/uploads", dependencies=[Depends(require_login)])
 
-from drophunter.geo import GEO_LIST, clean as _clean_geo, from_zone as guess_geo  # noqa: E402,F401
+from drophunter.geo import GEO_LIST, GEO_NAMES, clean as _clean_geo, from_zone as guess_geo  # noqa: E402,F401
 
 
 def _table_ctx(db: Session, me: Me) -> dict:
@@ -36,7 +36,8 @@ def _table_ctx(db: Session, me: Me) -> dict:
 
 @router.get("", response_class=HTMLResponse)
 def uploads_page(request: Request, me: Me = Depends(require_login), db: Session = Depends(get_db)):
-    return templates.TemplateResponse(request, "uploads.html", {**_table_ctx(db, me), "nav": "uploads"})
+    return templates.TemplateResponse(request, "uploads.html", {**_table_ctx(db, me), "GEO_NAMES": GEO_NAMES,
+                                                                "nav": "uploads"})
 
 
 @router.get("/table", response_class=HTMLResponse)
@@ -45,9 +46,9 @@ def uploads_table(request: Request, me: Me = Depends(require_login), db: Session
 
 
 @router.post("", response_class=HTMLResponse)
-async def upload_files(request: Request, files: list[UploadFile], geo: str = Form(""),
+async def upload_files(request: Request, files: list[UploadFile], geo: str = Form(""), geo_other: str = Form(""),
                        me: Me = Depends(require_login), db: Session = Depends(get_db)):
-    batch_geo = _clean_geo(geo)   # ГЕО, вибране у формі для всіх файлів пачки (має пріоритет над вгадуванням)
+    batch_geo = _clean_geo(geo_other if geo == "__other" else geo)   # ГЕО, вибране у формі для всіх файлів пачки (має пріоритет над вгадуванням)
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     messages: list[tuple[str, str]] = []  # (клас, текст)
     to_analyze: list[int] = []

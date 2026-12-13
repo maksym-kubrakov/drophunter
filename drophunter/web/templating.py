@@ -125,3 +125,20 @@ def geo_fmt(value) -> str:
 
 
 templates.env.filters.update(geo=geo_fmt)
+
+
+def _asset_version() -> str:
+    """Мітка версії статики: після оновлення браузер бере свіжі app.css/app.js, а не з кешу."""
+    import hashlib
+    from pathlib import Path
+    static = Path(__file__).parent / "static"
+    h = hashlib.md5()
+    for name in ("app.css", "app.js"):
+        try:
+            h.update((static / name).read_bytes())
+        except OSError:
+            pass
+    return h.hexdigest()[:8]
+
+
+templates.env.globals.update(ASSET_V=_asset_version())

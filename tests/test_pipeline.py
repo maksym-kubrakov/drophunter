@@ -116,6 +116,8 @@ def fake_registries(monkeypatch):
     def no_internet(url):
         raise ConnectionError("Tranco у тестах вимкнено")
     monkeypatch.setattr(skiplist, "HTTP_GET", no_internet)
+    from drophunter.pipeline import run as run_mod
+    monkeypatch.setattr(run_mod, "AVAIL_WAIT_MINUTES", 0)   # у тестах не чекаємо кінця паузи реєстру
     FakeRegistryNet.calls = []
 
 
@@ -567,3 +569,37 @@ def test_prefilter_allows_zones_of_every_geo(world):
         assert rows and set(rows[0][6]) >= {"IT", "PL"}
     finally:
         world.execute("UPDATE sources SET geo='PL' WHERE domain='d.pl'")
+
+
+def test_run_waits_out_short_registry_pause_and_finishes(world, monkeypatch):
+    """Реєстр дав 429 з короткою паузою — прогін чекає і догортає відкладені, а не кидає їх."""
+    from drophunter.pipeline import run as run_mod
+    monkeypatch.setattr(run_mod, "AVAIL_WAIT_MINUTES", 10)
+    waited = []
+
+    def fake_wait(ctx, until):                     # «минула» пауза: знімаємо її з сервісу
+        waited.append(until)
+        world.execute("UPDATE service_state SET open_until = NULL, failures = 0")
+    monkeypatch.setattr(run_mod, "wait_until", fake_wait)
+    world.execute("UPDATE service_state SET open_until = NULL, failures = 0")
+    replies = dict(FakeRegistryNet.REPLIES)
+    state = {"n": 0}
+
+    class Flaky(FakeRegistryNet):
+        async def get(self, url):
+            from drophunter.availability.net import HttpReply
+            if "multi-src.pl" in url:
+                state["n"] += 1
+                if state["n"] == 1:                     # перший раз — ліміт на 2 хвилини
+                    return HttpReply(429, "", {"retry-after": "120"})
+                return HttpReply(200, '{"events":[]}', {})
+            return HttpReply(*replies.get(url, (500, "no fixture", {})))
+    from drophunter.availability import runner
+    monkeypatch.setattr(runner, "NET_FACTORY", Flaky)
+    rid = world.execute("""INSERT INTO runs (kind, status, params, stats) VALUES ('pipeline','queued', %s, '{}')
+                           RETURNING id""", (psycopg_json({"only_avail": True, "force_avail": True,
+                                                           "scope": {"kind": "names", "names": ["multi-src.pl"]}}),)).fetchone()[0]
+    run_mod.run_pipeline(rid)
+    status, av = world.execute("SELECT status, stats->'stages'->'avail' FROM runs WHERE id=%s", (rid,)).fetchone()
+    assert waited and status == "done" and av["deferred"] == 0 and av["done"] == 1, av
+    world.execute("UPDATE service_state SET open_until = NULL, failures = 0")

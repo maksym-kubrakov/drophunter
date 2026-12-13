@@ -84,7 +84,7 @@ async def run_start(request: Request, me: Me = Depends(require_login), db: Sessi
     on = lambda k: form.get(k) == "on"  # noqa: E731
     kind = str(form.get("scope", "due"))
     kind = kind if kind in SCOPE_KINDS else "due"
-    force = on("force") or kind == "all"
+    force = (on("force") and kind in ("source", "geo")) or kind == "all"
     params = {"force_dns": on("force_dns") or force, "only_prefilter": on("only_prefilter"),
               "force_avail": on("force_avail") or force, "only_avail": on("only_avail")}
     scope: dict = {"kind": kind, "user": None if me.team else me.id}

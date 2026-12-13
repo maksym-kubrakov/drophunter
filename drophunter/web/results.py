@@ -98,7 +98,8 @@ def results_page(request: Request, tab: str = "free", badge: str = "", status: s
     return templates.TemplateResponse(request, "results.html", {
         "rows": rows, "total": total, "page": page, "pages": (total + PAGE - 1) // PAGE, "f": f, "qs": qs,
         "counts": counts, "badge_counts": badge_counts, "zones": zones, "views": _views(db, me),
-        "USER_STATUS": USER_STATUS, "no_ahrefs": no_ahrefs, "nav": "results"})
+        "USER_STATUS": USER_STATUS, "no_ahrefs": no_ahrefs, "nav": "results",
+        "has_ahrefs": any(r["ah_fetched_at"] for r in rows), "show_avail": tab != "free"})
 
 
 @router.get(".csv")

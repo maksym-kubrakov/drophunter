@@ -64,7 +64,20 @@ document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("upload-form");
   const progress = document.getElementById("upload-progress");
   if (!zone || !input || !form) return;
-  const submit = () => { if (input.files.length) htmx.trigger(form, "submit"); };
+  const geo = document.getElementById("batch-geo");
+  const other = document.getElementById("batch-geo-other");
+  const geoOk = () => !geo || (geo.value && (geo.value !== "__other" || other.value.trim()));
+  const lock = () => zone.toggleAttribute("data-locked", !geoOk());
+  if (geo) {
+    geo.addEventListener("change", () => { other.hidden = geo.value !== "__other"; if (!other.hidden) other.focus(); lock(); });
+    other.addEventListener("input", lock);
+    lock();
+  }
+  const submit = () => {
+    if (!input.files.length) return;
+    if (!geoOk()) { toast("Спершу оберіть країну пачки"); geo.focus(); input.value = ""; return; }
+    htmx.trigger(form, "submit");
+  };
   input.addEventListener("change", submit);
   ["dragenter", "dragover"].forEach(e => zone.addEventListener(e, ev => { ev.preventDefault(); zone.classList.add("over"); }));
   ["dragleave", "drop"].forEach(e => zone.addEventListener(e, ev => { ev.preventDefault(); zone.classList.remove("over"); }));
@@ -99,4 +112,11 @@ document.addEventListener("DOMContentLoaded", () => {
     copyText(names.join("\n")).then(() => toast("Скопійовано доменів: " + names.length));
   });
   update();
+})();
+
+// Згорнуті блоки налаштувань: відкрити той, на який веде посилання (#ahrefs, #skip…)
+(function () {
+  const open = () => { const el = location.hash && document.querySelector("details" + location.hash); if (el) el.open = true; };
+  window.addEventListener("hashchange", open);
+  document.addEventListener("DOMContentLoaded", open);
 })();

@@ -1,24 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Налаштування{% endblock %}
 {% block content %}
-<div class="page-head"><div><h2>Налаштування</h2>
-  <p>Пороги DNS і префільтра, Ahrefs і скор. Спам-патерни — в <a href="/settings/spam">спам-словнику</a>.</p></div></div>
-{% if saved == 1 %}<p class="msg ok">Збережено. Нові пороги префільтра застосуються в наступному прогоні
-  (або <a href="/runs">запустіть «лише переграти префільтр»</a>).</p>{% endif %}
+{% from "partials/section_tabs.html" import results_tabs, settings_tabs %}
+<div class="page-head"><div><h2>Налаштування</h2></div></div>
+{{ settings_tabs('settings') }}
+{% if saved == 1 %}<p class="msg ok">Збережено, скор перераховано. Нові пороги префільтра — з наступного прогону.</p>{% endif %}
 {% if saved == 4 %}<p class="msg ok">Завантажуємо рейтинг Tranco у фоні — оновіть сторінку за хвилину.</p>{% endif %}
 {% if saved == 2 %}<p class="msg ok">Нормалізацію поставлено в чергу — статуси доменів оновляться за хвилину-дві.</p>{% endif %}
 <form method="post" action="/settings">
 <div class="grid2">
-<section class="panel">
-  <h3>DNS</h3>
+<details class="panel fold"><summary><h3>DNS</h3></summary>
   {% for key, f in fields.items() if key.startswith('dns.') %}
     <label>{{ f[0] }} <input type="number" step="any" name="{{ key }}" value="{{ s[key] }}">
       <small class="muted">за замовчуванням {{ defaults[key] }}</small></label>
   {% endfor %}
   <p class="muted"><small>Що означає кожна DNS-відповідь для кожної зони, і контрольні домени — у файлі <code>config/zones.yaml</code>.</small></p>
-</section>
-<section class="panel">
-  <h3>Префільтр</h3>
+</details>
+<details class="panel fold"><summary><h3>Префільтр</h3></summary>
   <p class="muted"><small>Кандидат проходить, якщо <b>DR з CSV ≥ порогу</b> АБО <b>джерел ≥ N з ≥ M різних мереж</b>;
     і в назві немає спам-патернів; і це не шаблонне посилання.</small></p>
   {% for key, f in fields.items() if key.startswith('prefilter.') %}
@@ -32,11 +30,10 @@
   <label>Додатково для окремих гео (рядок на гео, формат <code>PL: de, cz</code>)
     <textarea name="zones_by_geo" rows="4">{{ by_geo }}</textarea></label>
   <p class="muted"><small>Домени з інших зон не видаляються — вони потрапляють у «кошик» і їх видно у фільтрі доменів.</small></p>
-</section>
+</details>
 </div>
 
-<section class="panel" id="skip">
-  <h3>Великі сайти — не перевіряти</h3>
+<details class="panel fold" id="skip"><summary><h3>Великі сайти — не перевіряти</h3></summary>
   <p class="muted"><small>google.com, youtube.com та інші гіганти ніколи не звільняться. Такі домени позначаються
     «Пропущено (великий сайт)» і не йдуть у DNS, реєстри чи Ahrefs. Нічого не видаляється: приберете правило — домен повернеться.
     Зараз пропущено: <b>{{ skip.total|num }}</b>.</small></p>
@@ -62,11 +59,10 @@
         — <a href="/domains?status=SKIPPED">усі</a></small></p>{% endif %}
     </div>
   </div>
-</section>
+</details>
 
 <div class="grid2">
-<section class="panel" id="schedule">
-  <h3>Розклад</h3>
+<details class="panel fold" id="schedule"><summary><h3>Розклад</h3></summary>
   <label class="switch"><input type="checkbox" name="schedule_enabled" role="switch" {% if s['schedule.enabled'] %}checked{% endif %}>
     Автоматичний прогін щодня</label>
   <p class="muted"><small>{% if next_run %}Наступний: <b>{{ next_run.strftime('%d.%m.%Y %H:%M') }}</b>.{% endif %}
@@ -85,9 +81,8 @@
   {% endfor %}
   <p class="muted"><small>Ahrefs у автопрогоні: за замовчуванням прогін зупиняється й чекає вашого рішення (нагадування на «Огляді»).
     Якщо задати межу вище — дрібні пачки в її межах підтверджуватимуться самі; бюджети прогону й місяця діють завжди.</small></p>
-</section>
-<section class="panel" id="remind">
-  <h3>Нагадування</h3>
+</details>
+<details class="panel fold" id="remind"><summary><h3>Нагадування</h3></summary>
   <p class="muted"><small>Показуються на «Огляді»; число біля пункту «Огляд» у меню — скільки з них важливі.</small></p>
   {% for key, f in fields.items() if key.startswith('remind.') %}
     <label>{{ f[0] }} <input type="number" step="any" name="{{ key }}" value="{{ s[key] }}">
@@ -95,12 +90,11 @@
   {% endfor %}
   <label>Вигрузка джерела «застаріла» через, днів <input type="number" value="{{ s['sources.stale_days'] }}" disabled>
     <small class="muted">змінюється на сторінці <a href="/sources">Джерела</a></small></label>
-</section>
+</details>
 </div>
 
 <div class="grid2">
-<section class="panel" id="ahrefs">
-  <h3>Ahrefs API</h3>
+<details class="panel fold" id="ahrefs" open><summary><h3>Ahrefs API</h3></summary>
   {% if saved == 3 %}<p class="msg ok">Перевірено.</p>{% endif %}
   <table class="kv">
     <tr><th>Ключ</th><td>{% if ahrefs.key_source %}<span class="badge done">задано</span> <span class="muted">…{{ ahrefs.key_tail }} ({{ ahrefs.key_source }})</span>
@@ -139,10 +133,9 @@
       <td class="wrap"><small>{{ (u.details or {}).get('error') or ('кеш Ahrefs' if (u.details or {}).get('cache') == 'hit' else '') }}</small></td></tr>{% endfor %}
     </tbody></table></details>
   {% endif %}
-</section>
+</details>
 
-<section class="panel" id="score">
-  <h3>Скор і плашки</h3>
+<details class="panel fold" id="score"><summary><h3>Скор і плашки</h3></summary>
   <p class="muted"><small>Скор 0–100 = сума складових (кожна до своєї ваги) мінус штрафи за ознаки спаму.
     Сума ваг зараз: <b>{{ (s['score.w_dr'] + s['score.w_rd'] + s['score.w_dofollow'] + s['score.w_sources'] + s['score.w_traffic'])|round(1) }}</b>.
     Після зміни натисніть «Перерахувати скор» на сторінці <a href="/results">Результати</a> (безкоштовно).</small></p>
@@ -150,7 +143,7 @@
     <label>{{ f[0] }} <input type="number" step="any" name="{{ key }}" value="{{ s[key] }}">
       <small class="muted">за замовчуванням {{ defaults[key] }}</small></label>
   {% endfor %}
-</section>
+</details>
 </div>
 <button type="submit">Зберегти налаштування</button>
 </form>

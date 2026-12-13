@@ -3,9 +3,7 @@
 {% block content %}
 <div class="page-head">
   <div><h2>Прогін</h2>
-    <p>Прогін проводить усі домени через безкоштовні етапи: <b>DNS</b> → <b>кандидати</b> на «вільний» → <b>префільтр</b> (зони, DR, спам)
-      → <b>доступність</b> (питаємо реєстр кожної зони).
-      Уже перевірене повторно не перевіряється, доки не мине термін (налаштовується).</p></div>
+    <p class="muted">DNS → префільтр → реєстри зон → (за вашим підтвердженням) Ahrefs.</p></div>
 </div>
 
 {% if active %}
@@ -34,11 +32,9 @@
   <fieldset class="scope">
     <legend>Що перевірити</legend>
     <label class="check"><input type="radio" name="scope" value="due" checked>
-      <span>Нове й те, що пора перевірити<small>Звичайний прогін: уже перевірене повторно йде, лише коли минув термін
-        (терміни — у Налаштуваннях). Найдешевший і найшвидший.</small></span></label>
+      <span>Нове й те, що пора перевірити<small>Звичайний прогін — найшвидший.</small></span></label>
     <label class="check"><input type="radio" name="scope" value="all">
-      <span>{{ 'Усі сайти команди' if me.team else 'Усі мої сайти' }} заново<small>Ігнорує терміни: усі домени ще раз через DNS і реєстри.
-        Зручно раз на тиждень-два. .pl іде повільно — NASK пускає ~1 запит на 2 с.</small></span></label>
+      <span>{{ 'Усі сайти команди' if me.team else 'Усі мої сайти' }} заново<small>Раз на тиждень-два. .pl іде повільно — ліміт реєстру.</small></span></label>
     <label class="check"><input type="radio" name="scope" value="source" {% if not srcs %}disabled{% endif %}>
       <span>Лише вибрані джерела
         <select name="sources" multiple size="{{ [srcs|length, 6]|min if srcs else 2 }}" aria-label="Джерела" class="scope-pick">

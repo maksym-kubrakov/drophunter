@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Домени{% endblock %}
 {% block content %}
+{% from "partials/section_tabs.html" import results_tabs, settings_tabs %}
 {% macro tab(key, label, n, params) %}
   <a class="tab" href="?{{ dict({'q': f.q, 'sort': f.sort}, **params)|urlencode }}" {% if preset == key %}aria-current="true"{% endif %}>{{ label }} <span class="n">{{ n|num }}</span></a>
 {% endmacro %}
 
-<div class="page-head">
-  <div><h2>Домени</h2>
-    <p>Усі домени з вигрузок. Головне — <b>«Вільні»</b> (можна реєструвати) і <b>«Скоро звільняться»</b> (watchlist).</p></div>
-</div>
+<div class="page-head"><div><h2>Результати</h2></div></div>
+{{ results_tabs('domains') }}
+<p class="lead muted">Усі домени з ваших вигрузок і на якому етапі перевірки вони відсіялись.</p>
 
 <nav class="tabs">
   {{ tab('free', 'Вільні', counts.free, {'avail': 'free'}) }}

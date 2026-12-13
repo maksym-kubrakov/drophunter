@@ -2,8 +2,7 @@
 {% block title %}Огляд{% endblock %}
 {% block content %}
 <div class="page-head"><div><h2>Огляд</h2>
-  <p>{% if next_run %}⏰ Наступний автоматичний прогін: <b>{{ next_run.strftime('%d.%m %H:%M') }}</b> ({{ sched['schedule.tz'] }})
-     · <a href="/settings#schedule">розклад</a>{% else %}Прогони запускаються вручну — <a href="/runs">Прогін</a>{% endif %}</p></div></div>
+  {% if d.last_run %}<p class="muted">Останній прогін: <a href="/runs/{{ d.last_run.id }}">№{{ d.last_run.id }}</a>, {{ d.last_run.finished_at|ago }}</p>{% endif %}</div></div>
 
 <div class="next-step">
   <div>
@@ -35,54 +34,17 @@
 </div>
 {% endif %}
 
-<div class="cards">
-  <a class="card" href="/domains?status=all"><span class="label">Доменів у всесвіті</span><span class="big">{{ d.domains_total|num }}</span>
-    <small>{{ d.domains_ok|num }} доменів · {{ d.domains_excluded|num }} не продаються · {{ d.domains_invalid|num }} не домени</small></a>
-  <a class="card" href="/domains?pf=PASS"><span class="label">Пройшли префільтр</span><span class="big">{{ d.pf_pass|num }}</span>
-    <small>{% if d.avail_never %}{{ d.avail_never|num }} ще без перевірки доступності{% else %}доступність перевірена{% endif %}</small></a>
+<div class="cards cards-3">
   <a class="card accent" href="/results"><span class="label">Вільні для реєстрації</span><span class="big">{{ d.avail_free|num }}</span>
-    <small>{% if d.recommended %}з них 🟢 рекомендовано: {{ d.recommended|num }}{% elif d.free_no_ahrefs %}{{ d.free_no_ahrefs|num }} без метрик Ahrefs{% else %}підтверджено реєстром зони{% endif %}</small></a>
+    <small>{% if d.free_no_ahrefs %}{{ d.free_no_ahrefs|num }} без метрик Ahrefs{% else %}підтверджено реєстром{% endif %}</small></a>
   <a class="card" href="/watchlist"><span class="label">Скоро звільняться</span><span class="big">{{ d.avail_soon|num }}</span>
-    <small>watchlist</small></a>
-  <a class="card" href="/sources"><span class="label">Джерел</span><span class="big">{{ d.sources|num }}</span>
-    {% if d.sources_stale %}<small class="warn">{{ d.sources_stale }} з вигрузкою старшою за {{ d.stale_days }} дн.</small>
-    {% else %}<small>усі вигрузки свіжі</small>{% endif %}</a>
+    <small>зареєстровані, але не продовжені</small></a>
+  <a class="card" href="/results?badge=recommended"><span class="label">🟢 Рекомендовано</span><span class="big">{{ d.recommended|num }}</span>
+    <small>{% if d.recommended %}вільні з хорошими донорами{% else %}з'являться після метрик Ahrefs{% endif %}</small></a>
 </div>
 
-<div class="grid2">
-<section class="panel">
-  <div class="panel-head"><h3>Воронка останнього прогону</h3>
-    {% if d.last_run %}<a href="/runs/{{ d.last_run.id }}" class="muted"><small>№{{ d.last_run.id }} · {{ d.last_run.finished_at|ago }} →</small></a>{% endif %}</div>
-  {% set funnel = (d.last_run.stats or {}).get('funnel') if d.last_run else none %}
-  {% if funnel %}
-    {% set top = funnel[1].n or 1 %}
-    {% for f in funnel[1:] %}
-      <div class="funnel-row">
-        <div class="funnel-label">{% if f.link %}<a href="{{ f.link }}">{{ f.label }}</a>{% else %}{{ f.label }}{% endif %}</div>
-        <div class="funnel-bar"><span style="width: {{ [100, [0.6, 100 * f.n / top]|max]|min }}%"></span></div>
-        <div class="funnel-n">{{ f.n|num }}</div>
-      </div>
-    {% endfor %}
-  {% else %}
-    <p class="muted">Прогонів ще не було. Після першого прогону тут буде видно, скільки доменів відсіялось на кожному етапі.</p>
-  {% endif %}
-</section>
-
-<section class="panel">
-  <div class="panel-head"><h3>Останні завантаження</h3><a href="/uploads" class="muted"><small>усі →</small></a></div>
-  <table class="compact">
-    <tbody>
-    {% for u in d.last_uploads %}
-      <tr><td><a href="/uploads/{{ u.id }}" title="{{ u.filename }}">{{ u.source_domain or u.filename|truncate(40) }}</a></td>
-        <td><span class="badge {{ UPLOAD_STATUS[u.status][1] }}">{{ UPLOAD_STATUS[u.status][0] }}</span></td>
-        <td class="r">{% if u.new_domains is not none %}+{{ u.new_domains|num }}{% endif %}</td></tr>
-    {% else %}<tr><td class="empty">Ще нічого не завантажено. <a href="/uploads">Завантажити CSV →</a></td></tr>{% endfor %}
-    </tbody>
-  </table>
-  {% if d.jobs.get('failed') or d.jobs.get('todo', 0) > 5 %}
-    <p class="msg warn">Фонові задачі: у черзі {{ d.jobs.get('todo', 0) }}, з помилкою {{ d.jobs.get('failed', 0) }}.
-      Якщо черга не зменшується — перевірте воркер: <code>docker compose logs -f worker</code></p>
-  {% endif %}
-</section>
-</div>
+{% if d.jobs.get('failed') or d.jobs.get('todo', 0) > 5 %}
+  <p class="msg warn">Фонові задачі: у черзі {{ d.jobs.get('todo', 0) }}, з помилкою {{ d.jobs.get('failed', 0) }}.
+    Якщо черга не зменшується — перевірте воркер: <code>docker compose logs -f worker</code></p>
+{% endif %}
 {% endblock %}

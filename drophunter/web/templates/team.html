@@ -1,12 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Команда{% endblock %}
 {% block content %}
-<div class="page-head">
-  <div><h2>Команда</h2>
-    <p>Кожен бачить лише домени зі своїх сайтів-джерел (тих, вигрузки яких сам завантажив) і має власні статуси.
-      Перевірки спільні: якщо у двох людей той самий домен, реєстр питаємо один раз.
-      Хто з колег уже взяв домен «В роботу» чи «Купив» — видно в «Результатах», щоб не купити двічі.</p></div>
-</div>
+{% from "partials/section_tabs.html" import results_tabs, settings_tabs %}
+<div class="page-head"><div><h2>Налаштування</h2></div></div>
+{{ settings_tabs('team') }}
+<p class="lead muted">Кожен бачить лише свої сайти й домени з них; перевірки спільні. 👥 у «Результатах» — колега вже взяв домен.</p>
 {% if msg %}<p class="msg {{ msg[0] }}">{{ msg[1] }}</p>{% endif %}
 
 <div class="table-wrap">

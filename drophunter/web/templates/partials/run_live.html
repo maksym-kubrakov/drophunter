@@ -2,7 +2,7 @@
 {% set st = s.get('stages', {}) %}
 {% set d = st.get('dns', {}) %}{% set c = st.get('candidates', {}) %}{% set p = st.get('prefilter', {}) %}
 {% set only_pf = (r.params or {}).get('only_prefilter') %}{% set only_av = (r.params or {}).get('only_avail') %}
-{% set a = st.get('avail', {}) %}{% set ah = st.get('ahrefs', {}) %}
+{% set a = st.get('avail', {}) %}{% set ah = st.get('ahrefs', {}) %}{% set df = s.get('diff') %}
 {% set early_skip = (r.params or {}).get('phase') == 'ahrefs' and not d and not p %}
 
 <div class="run-head">
@@ -41,6 +41,62 @@
 </div>
 {% endif %}
 
+
+
+{% if r.status == 'done' and ah.get('status') == 'done' %}
+  <div class="next-step">
+    <div><div class="eyebrow">Готово</div>
+      <h3>Метрики Ahrefs отримано для {{ ah.get('done', 0)|num }} доменів · витрачено {{ ah.get('units', 0)|num }} units</h3>
+      <p>Скор і плашки пораховано. Почніть з «Рекомендовано» — вільні, з хорошими донорами й без ознак спаму.</p></div>
+    <a class="button" href="/results">Результати →</a>
+  </div>
+{% elif r.status == 'done' and a.get('states') %}
+  {% set av = a.states %}
+  <div class="next-step">
+    <div><div class="eyebrow">Готово</div>
+      {% set fn = namespace(free=0, soon=0) %}{% for f in s.get('funnel', []) %}{% if f.key == 'available' %}{% set fn.free = f.n %}{% elif f.key == 'soon_free' %}{% set fn.soon = f.n %}{% endif %}{% endfor %}
+      <h3>{{ fn.free|num }} вільних · {{ fn.soon|num }} скоро звільняться</h3>
+      <p>У цьому прогоні перевірено доступність {{ a.get('done', 0)|num }} доменів (решта мають свіжий результат).
+        Вільні можна реєструвати (перед покупкою реєстратор покаже актуальну ціну). «Скоро звільняться» — у watchlist.
+        {% if a.get('deferred') %}<br><b class="warn-text">{{ a.deferred|num }} не встигли перевірити</b> — реєстр обмежив кількість
+          запитів і довго не відповідав. Натисніть «Догнати», коли мине пауза.{% endif %}</p></div>
+    <div class="actions">
+    {% if a.get('deferred') %}<form method="post" action="/runs" class="inline"><input type="hidden" name="scope" value="due">
+      <input type="hidden" name="only_avail" value="on"><button class="ghost">Догнати {{ a.deferred|num }}</button></form>{% endif %}
+    <a class="button" href="/domains?avail=free">Вільні домени →</a></div>
+  </div>
+{% elif r.status == 'done' and p.get('states') %}
+  <div class="next-step">
+    <div><div class="eyebrow">Готово</div>
+      <h3>{{ p.states.get('PASS', 0)|num }} доменів пройшли префільтр</h3>
+      <p>Перегляньте список: явне сміття можна прибрати через спам-словник і переграти префільтр.</p></div>
+    <a class="button" href="/domains?pf=PASS">Переглянути домени →</a>
+  </div>
+{% endif %}
+
+  {% if df %}
+  <div class="panel" id="diff">
+    <h3>Що змінилось{% if df.since %} з {{ df.since[:16]|replace('T', ' ') }}{% endif %}</h3>
+    {% set groups = [('recommended', '🟢 Нові рекомендовані', 'Скор пройшов поріг, ризиків немає'),
+                     ('freed', '🆕 Нові вільні', 'Реєстр щойно підтвердив, що вільний'),
+                     ('intercepted', '↩️ Перехоплені', 'Був вільний / у watchlist — тепер зайнятий'),
+                     ('soon', '⏳ Нові у watchlist', 'Не продовжені — стежимо'),
+                     ('died', '💀 Перестали працювати', 'DNS: ALIVE → мертвий (кандидати на дроп)'),
+                     ('revived', '♻ Ожили', 'DNS знову відповідає')] %}
+    {% set any = namespace(v=false) %}
+    {% for key, title, hint in groups if df.get(key, {}).get('n') %}{% set any.v = true %}
+      <details class="diff-group" {% if key in ('recommended', 'freed', 'intercepted') %}open{% endif %}>
+        <summary><b>{{ title }}</b> <span class="n">{{ df[key].n|num }}</span> <small class="muted">— {{ hint }}</small></summary>
+        <div class="diff-items">{% for it in df[key]['items'] %}<a class="chip" href="/domains/{{ it.id }}">{{ it.name }}{% if it.dr is not none %} <span class="n">DR {{ it.dr|num }}</span>{% endif %}</a>{% endfor %}
+          {% if df[key].n > df[key]['items']|length %}<span class="muted"><small>…і ще {{ (df[key].n - df[key]['items']|length)|num }}</small></span>{% endif %}</div>
+      </details>
+    {% endfor %}
+    {% if df.new_domains %}<p style="margin:.5rem 0 0"><small>📥 Нових доменів у всесвіті з минулого прогону: <b>{{ df.new_domains|num }}</b></small></p>{% endif %}
+    {% if not any.v and not df.new_domains %}<p class="muted"><small>Без змін — нічого не померло, не звільнилось і не перехоплено.</small></p>{% endif %}
+  </div>
+  {% endif %}
+
+{% if not is_active %}<details class="run-details"><summary>Подробиці: етапи, сервіси, воронка</summary>{% endif %}
 {% macro step(n, title, data, sub) %}
   {% set state = 'done' if data.get('status') == 'done' else ('active' if data and is_active else '') %}
   <div class="step {{ state }}"><span class="dot">{{ '✓' if state == 'done' else n }}</span>
@@ -78,35 +134,6 @@
         'expired': 'не підтверджено вчасно'}.get(ahs, 'очікує')) }}
   {% endif %}
 </div>
-
-
-{% if r.status == 'done' and ah.get('status') == 'done' %}
-  <div class="next-step">
-    <div><div class="eyebrow">Готово</div>
-      <h3>Метрики Ahrefs отримано для {{ ah.get('done', 0)|num }} доменів · витрачено {{ ah.get('units', 0)|num }} units</h3>
-      <p>Скор і плашки пораховано. Почніть з «Рекомендовано» — вільні, з хорошими донорами й без ознак спаму.</p></div>
-    <a class="button" href="/results">Результати →</a>
-  </div>
-{% elif r.status == 'done' and a.get('states') %}
-  {% set av = a.states %}
-  <div class="next-step">
-    <div><div class="eyebrow">Готово</div>
-      {% set fn = namespace(free=0, soon=0) %}{% for f in s.get('funnel', []) %}{% if f.key == 'available' %}{% set fn.free = f.n %}{% elif f.key == 'soon_free' %}{% set fn.soon = f.n %}{% endif %}{% endfor %}
-      <h3>{{ fn.free|num }} вільних · {{ fn.soon|num }} скоро звільняться</h3>
-      <p>У цьому прогоні перевірено доступність {{ a.get('done', 0)|num }} доменів (решта мають свіжий результат).
-        Вільні можна реєструвати (перед покупкою реєстратор покаже актуальну ціну). «Скоро звільняться» — у watchlist.
-        {% if a.get('deferred') %}<br><b class="warn-text">{{ a.deferred|num }} відкладено</b> — сервіс на паузі через ліміт, перевіримо в наступному прогоні.{% endif %}</p></div>
-    <a class="button" href="/domains?avail=free">Вільні домени →</a>
-  </div>
-{% elif r.status == 'done' and p.get('states') %}
-  <div class="next-step">
-    <div><div class="eyebrow">Готово</div>
-      <h3>{{ p.states.get('PASS', 0)|num }} доменів пройшли префільтр</h3>
-      <p>Перегляньте список: явне сміття можна прибрати через спам-словник і переграти префільтр.</p></div>
-    <a class="button" href="/domains?pf=PASS">Переглянути домени →</a>
-  </div>
-{% endif %}
-
 <div class="grid2">
 <section>
   {% if ah and ah.get('status') not in ('confirm',) %}
@@ -137,6 +164,10 @@
   {% if a %}
   <div class="panel">
     <h3>Доступність</h3>
+    {% if a.get('status') == 'waiting' and a.get('waiting_until') %}
+      <p class="msg warn">Реєстр попросив зачекати (ліміт запитів). Продовжимо самі о
+        <b>{{ a.waiting_until[11:16] }} UTC</b> — сторінку можна закрити.</p>
+    {% endif %}
     {% if a.get('total') %}
       <progress value="{{ a.get('done', 0) + a.get('deferred', 0) }}" max="{{ a.total }}"></progress>
       <div class="progress-line"><span>{{ a.get('done', 0)|num }} з {{ a.total|num }}{% if a.get('deferred') %} · відкладено {{ a.deferred|num }}{% endif %}</span>
@@ -194,28 +225,6 @@
 </section>
 
 <section>
-  {% set df = s.get('diff') %}
-  {% if df %}
-  <div class="panel" id="diff">
-    <h3>Що змінилось{% if df.since %} з {{ df.since[:16]|replace('T', ' ') }}{% endif %}</h3>
-    {% set groups = [('recommended', '🟢 Нові рекомендовані', 'Скор пройшов поріг, ризиків немає'),
-                     ('freed', '🆕 Нові вільні', 'Реєстр щойно підтвердив, що вільний'),
-                     ('intercepted', '↩️ Перехоплені', 'Був вільний / у watchlist — тепер зайнятий'),
-                     ('soon', '⏳ Нові у watchlist', 'Не продовжені — стежимо'),
-                     ('died', '💀 Перестали працювати', 'DNS: ALIVE → мертвий (кандидати на дроп)'),
-                     ('revived', '♻ Ожили', 'DNS знову відповідає')] %}
-    {% set any = namespace(v=false) %}
-    {% for key, title, hint in groups if df.get(key, {}).get('n') %}{% set any.v = true %}
-      <details class="diff-group" {% if key in ('recommended', 'freed', 'intercepted') %}open{% endif %}>
-        <summary><b>{{ title }}</b> <span class="n">{{ df[key].n|num }}</span> <small class="muted">— {{ hint }}</small></summary>
-        <div class="diff-items">{% for it in df[key]['items'] %}<a class="chip" href="/domains/{{ it.id }}">{{ it.name }}{% if it.dr is not none %} <span class="n">DR {{ it.dr|num }}</span>{% endif %}</a>{% endfor %}
-          {% if df[key].n > df[key]['items']|length %}<span class="muted"><small>…і ще {{ (df[key].n - df[key]['items']|length)|num }}</small></span>{% endif %}</div>
-      </details>
-    {% endfor %}
-    {% if df.new_domains %}<p style="margin:.5rem 0 0"><small>📥 Нових доменів у всесвіті з минулого прогону: <b>{{ df.new_domains|num }}</b></small></p>{% endif %}
-    {% if not any.v and not df.new_domains %}<p class="muted"><small>Без змін — нічого не померло, не звільнилось і не перехоплено.</small></p>{% endif %}
-  </div>
-  {% endif %}
   {% if s.get('funnel') %}
   <div class="panel">
     <h3>Воронка</h3>
@@ -234,4 +243,5 @@
   {% endif %}
 </section>
 </div>
+{% if not is_active %}</details>{% endif %}
 </div>

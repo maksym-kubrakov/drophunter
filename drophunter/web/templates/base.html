@@ -7,9 +7,9 @@
   <title>{% block title %}DropHunter{% endblock %} · DropHunter</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ff7a1a'/><text x='16' y='22' font-size='17' font-family='Arial' font-weight='800' text-anchor='middle' fill='%231a1205'>D</text></svg>">
   <link rel="stylesheet" href="/static/vendor/pico.min.css">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v={{ ASSET_V }}">
   <script src="/static/vendor/htmx.min.js" defer></script>
-  <script src="/static/app.js" defer></script>
+  <script src="/static/app.js?v={{ ASSET_V }}" defer></script>
 </head>
 <body>
 {% set me = current_me(request) %}
@@ -19,24 +19,12 @@
 
     <nav class="nav-group">
       <a class="nav-link" href="/" {% if nav == 'dash' %}aria-current="page"{% endif %}><span class="nav-ico">◧</span>Огляд<span hx-get="/reminders/count" hx-trigger="load, every 60s" hx-swap="innerHTML" style="margin-left:auto"></span></a>
-    </nav>
-
-    <nav class="nav-group">
-      <div class="nav-title">Робочий процес</div>
       <a class="nav-link" href="/uploads" {% if nav == 'uploads' %}aria-current="page"{% endif %}><span class="nav-step">1</span>Завантаження</a>
       <a class="nav-link" href="/runs" {% if nav == 'runs' %}aria-current="page"{% endif %}><span class="nav-step">2</span>Прогін</a>
-      <a class="nav-link" href="/domains" {% if nav == 'domains' %}aria-current="page"{% endif %}><span class="nav-step">3</span>Домени</a>
-      <a class="nav-link" href="/watchlist" {% if nav == 'watchlist' %}aria-current="page"{% endif %}><span class="nav-step">4</span>Watchlist</a>
-      <a class="nav-link" href="/results" {% if nav == 'results' %}aria-current="page"{% endif %}><span class="nav-step">5</span>Результати</a>
-    </nav>
-
-    <nav class="nav-group">
-      <div class="nav-title">Довідники</div>
+      <a class="nav-link" href="/results" {% if nav in ('results', 'watchlist', 'domains') %}aria-current="page"{% endif %}><span class="nav-step">3</span>Результати</a>
       <a class="nav-link" href="/sources" {% if nav == 'sources' %}aria-current="page"{% endif %}><span class="nav-ico">⌂</span>Джерела</a>
       {% if me and me.is_admin %}
-      <a class="nav-link" href="/settings/spam" {% if nav == 'spam' %}aria-current="page"{% endif %}><span class="nav-ico">⊘</span>Спам-словник</a>
-      <a class="nav-link" href="/settings" {% if nav == 'settings' %}aria-current="page"{% endif %}><span class="nav-ico">⚙</span>Налаштування</a>
-      <a class="nav-link" href="/team" {% if nav == 'team' %}aria-current="page"{% endif %}><span class="nav-ico">👥</span>Команда</a>
+      <a class="nav-link" href="/settings" {% if nav in ('settings', 'spam', 'team') %}aria-current="page"{% endif %}><span class="nav-ico">⚙</span>Налаштування</a>
       {% endif %}
     </nav>
 

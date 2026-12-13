@@ -365,6 +365,17 @@ def stage_candidates(ctx: RunCtx) -> None:
 
 # ---------- доступність (M3) ----------
 
+AVAIL_WAIT_MINUTES = 30    # якщо реєстр на паузі не довше — чекаємо й догортаємо в цьому ж прогоні
+AVAIL_ROUNDS = 4
+
+
+def wait_until(ctx: RunCtx, until: datetime) -> None:
+    """Чекаємо кінця паузи реєстру; кнопка «Зупинити» працює й під час очікування."""
+    while datetime.now(timezone.utc) < until:
+        time.sleep(5)
+        ctx.check_stop()
+
+
 def stage_availability(ctx: RunCtx) -> None:
     """Перевірка «чи можна зареєструвати» для тих, хто пройшов префільтр (правила — config/availability.yaml)."""
     import asyncio
@@ -376,9 +387,13 @@ def stage_availability(ctx: RunCtx) -> None:
     arules.reload()
     sc, sc_args = scope_sql(ctx.params)
     where = f"({runner.due_sql(bool(ctx.params.get('force_avail')))}) AND {sc}"
-    rows = [tuple(r) for r in conn.execute(
-        f"SELECT d.id, d.name, d.suffix, d.dns_state FROM domains d WHERE {where} ORDER BY d.max_dr DESC NULLS LAST, d.id",
-        {"started": ctx.started_at, **sc_args}).fetchall()]
+
+    def due() -> list[tuple]:
+        return [tuple(r) for r in conn.execute(
+            f"SELECT d.id, d.name, d.suffix, d.dns_state FROM domains d WHERE {where} "
+            "ORDER BY d.max_dr DESC NULLS LAST, d.id", {"started": ctx.started_at, **sc_args}).fetchall()]
+
+    rows = due()
     st = ctx.stats.setdefault("stages", {}).setdefault("avail", {})
     prog = runner.Progress(done=st.get("done", 0), states=dict(st.get("states") or {}))
     ctx.stage("avail", status="running", total=len(rows) + prog.done, done=prog.done)
@@ -389,10 +404,30 @@ def stage_availability(ctx: RunCtx) -> None:
         ctx.check_stop()
 
     prog.total = prog.done
-    if rows:
-        asyncio.run(runner.check_rows(conn, rows, ctx.id, prog, on_flush))
+    max_wait = float(ctx.params.get("avail_wait_minutes", AVAIL_WAIT_MINUTES)) * 60
+    for attempt in range(AVAIL_ROUNDS):
+        if rows:
+            asyncio.run(runner.check_rows(conn, rows, ctx.id, prog, on_flush))
+        st.update(done=prog.done, total=prog.total, deferred=prog.deferred, states=prog.states, groups=prog.groups)
+        if not prog.deferred or attempt == AVAIL_ROUNDS - 1:
+            break
+        # Реєстр поставив нас на паузу (ліміт запитів). Не кидаємо домени: чекаємо кінця паузи в цьому ж прогоні.
+        untils = [datetime.fromisoformat(g["paused_until"]) for g in prog.groups.values()
+                  if g.get("deferred") and g.get("paused_until")]
+        until = max(untils) if untils else None
+        if until is None or (until - datetime.now(timezone.utc)).total_seconds() > max_wait:
+            break
+        ctx.stage("avail", status="waiting", waiting_until=until.isoformat())
+        wait_until(ctx, until)
+        prog.total -= prog.deferred
+        for g in prog.groups.values():
+            g["total"] -= g.get("deferred", 0)
+            g["deferred"], g["paused_until"] = 0, None
+        prog.deferred = 0
+        rows = due()
+        ctx.stage("avail", status="running", waiting_until=None)
     st.update(done=prog.done, total=prog.total, deferred=prog.deferred, states=prog.states, groups=prog.groups)
-    ctx.stage("avail", status="done")
+    ctx.stage("avail", status="done", waiting_until=None)
 
 
 # ---------- підсумок ----------

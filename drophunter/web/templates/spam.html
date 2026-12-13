@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Спам-словник{% endblock %}
 {% block content %}
-<div class="page-head"><div><h2>Спам-словник</h2>
-<p>Патерни перевіряються на назві домену без зони (для <code>satriahoki88.com</code> — <code>satriahoki88</code>).
-  <b>Підрядок</b> — простий збіг частини назви; <b>regex</b> — регулярний вираз (Python). Зміни застосуються в наступному прогоні
-  або через «Прогін → Додаткові параметри → лише переграти префільтр».</p></div></div>
+{% from "partials/section_tabs.html" import results_tabs, settings_tabs %}
+<div class="page-head"><div><h2>Налаштування</h2></div></div>
+{{ settings_tabs('spam') }}
+<p class="lead muted">Слова, через які домен вважається спамом. Перевіряється назва без зони. Зміни діють з наступного прогону.</p>
 {% if error %}<p class="msg err">{{ error }}</p>{% endif %}
 
 <div class="panel">

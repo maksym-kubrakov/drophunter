@@ -2,8 +2,7 @@
 {% block title %}Джерела{% endblock %}
 {% block content %}
 <div class="page-head"><div><h2>Джерела</h2>
-  <p>Сайти, з яких вивантажено Linked domains. Створюються автоматично під час імпорту. Тут — гео, мережа видань
-    (для детекту «шаблонних» посилань із футерів) і вимкнення джерела. Зміни зберігаються одразу.</p></div></div>
+  <p class="muted">Ваші сайти-джерела. ГЕО, мережу видань і «активне» можна змінити — зберігається одразу.</p></div></div>
 
 <div class="table-wrap">
 <table class="compact">
@@ -36,8 +35,9 @@
 </table>
 </div>
 
+<details class="panel fold" id="networks"><summary><h3>Мережі видань <small class="muted">— для виявлення посилань із футерів</small></h3></summary>
 {% if hints %}
-<h3>Підказки: можливі мережі видань</h3>
+<h4>Підказки: можливі мережі видань</h4>
 <p class="muted"><small>Джерела з однаковими NS-серверами або спільною IP-адресою часто належать одній мережі (або сидять на одному хостингу/CDN — перевірте).
   Оновлюються під час прогону.</small></p>
 <div class="table-wrap"><table class="compact">
@@ -79,4 +79,5 @@
   </form>
 </section>
 </div>
+</details>
 {% endblock %}

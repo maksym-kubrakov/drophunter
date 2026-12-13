@@ -1,0 +1,17 @@
+{# Вкладки розділів: Результати (Вільні / Скоро / Мої / Усі домени) і Налаштування (Загальні / Спам / Команда) #}
+{% macro results_tabs(cur) %}
+<nav class="tabs section-tabs" aria-label="Результати">
+  {% for key, label, href in [('free', 'Вільні', '/results'), ('soon', 'Скоро звільняться', '/watchlist'),
+                              ('mine', 'Мої', '/results?tab=mine'), ('domains', 'Усі домени', '/domains')] %}
+    <a class="tab" href="{{ href }}" {% if cur == key %}aria-current="true"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% endmacro %}
+{% macro settings_tabs(cur) %}
+<nav class="tabs section-tabs" aria-label="Налаштування">
+  {% for key, label, href in [('settings', 'Загальні', '/settings'), ('spam', 'Спам-словник', '/settings/spam'),
+                              ('team', 'Команда', '/team')] %}
+    <a class="tab" href="{{ href }}" {% if cur == key %}aria-current="true"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% endmacro %}

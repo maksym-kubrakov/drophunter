@@ -144,6 +144,11 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
     if errors:
         raise HTTPException(400, "; ".join(errors))
     tasks._apply_skip()
+    from drophunter import scoring
+    from drophunter.db import pg_connect
+    with pg_connect() as conn:          # ваги скору могли змінитись — перерахувати одразу (без зовнішніх запитів)
+        conn.autocommit = True
+        scoring.rescore(conn, all_settings(db))
     return RedirectResponse("/settings?saved=1", status_code=303)
 
 
