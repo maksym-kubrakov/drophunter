@@ -31,7 +31,8 @@ DEFAULTS = {
     "ahrefs.cache_days": 30,           # метрики свіжіші за N днів не тягнемо вдруге
     "ahrefs.include_soon_free": False, # тягнути й «Скоро звільняться» (інакше лише вільні)
     # --- Розклад (M5) ---
-    "schedule.enabled": False,
+    "schedule.enabled": True,              # автоперевірка всіх доменів раз на schedule.every_days
+    "schedule.every_days": 14,
     "schedule.time": "04:00",              # місцевий час
     "schedule.tz": "Europe/Kyiv",
     "schedule.weekdays": [0, 1, 2, 3, 4, 5, 6],   # 0 = понеділок

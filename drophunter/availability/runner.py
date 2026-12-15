@@ -34,12 +34,20 @@ class Progress:
     groups: dict = field(default_factory=dict)   # service → {total, done, deferred, paused_until}
 
 
-def due_sql(force: bool) -> str:
-    """Домени, які пора перевірити (TTL за статусом — config/availability.yaml)."""
+def due_sql(force: bool, skip_paid: bool = True) -> str:
+    """Домени, які пора перевірити (TTL за статусом — config/availability.yaml).
+
+    skip_paid: зайнятий домен, оплачений ще надовго, не звільниться раніше терміну — реєстр не питаємо
+    (навіть у «перевірити все»), доки до кінця терміну не лишиться taken_recheck_days днів.
+    Це головна економія запитів до реєстрів: зайнятих — більшість."""
     ttl = rules.ttl_hours()
     case = " ".join(f"WHEN '{k}' THEN {float(v)}" for k, v in ttl.items() if k.isalpha())
     base = ("norm_status = 'OK' AND prefilter_state = 'PASS' "
             "AND (avail_checked_at IS NULL OR avail_checked_at < %(started)s)")
+    if skip_paid:
+        days = int(rules.taken_recheck_days())
+        base += (f" AND NOT (avail_status = 'TAKEN' AND avail_expires_at IS NOT NULL "
+                 f"AND avail_expires_at > now() + make_interval(days => {days}))")
     if force:
         return base
     return base + (f" AND (avail_checked_at IS NULL OR avail_checked_at < now() - "

@@ -386,12 +386,15 @@ def stage_availability(ctx: RunCtx) -> None:
     conn = ctx.conn
     arules.reload()
     sc, sc_args = scope_sql(ctx.params)
-    where = f"({runner.due_sql(bool(ctx.params.get('force_avail')))}) AND {sc}"
+    names_only = (ctx.params.get("scope") or {}).get("kind") == "names"     # обрані вручну — перевіряємо завжди
+    where = f"({runner.due_sql(bool(ctx.params.get('force_avail')), skip_paid=not names_only)}) AND {sc}"
 
     def due() -> list[tuple]:
         return [tuple(r) for r in conn.execute(
             f"SELECT d.id, d.name, d.suffix, d.dns_state FROM domains d WHERE {where} "
-            "ORDER BY d.max_dr DESC NULLS LAST, d.id", {"started": ctx.started_at, **sc_args}).fetchall()]
+            # найцінніші — першими: якщо реєстр пригальмує, головне вже буде перевірено
+            "ORDER BY d.score DESC NULLS LAST, d.max_dr DESC NULLS LAST, d.id",
+            {"started": ctx.started_at, **sc_args}).fetchall()]
 
     rows = due()
     st = ctx.stats.setdefault("stages", {}).setdefault("avail", {})

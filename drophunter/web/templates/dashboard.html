@@ -2,7 +2,8 @@
 {% block title %}Огляд{% endblock %}
 {% block content %}
 <div class="page-head"><div><h2>Огляд</h2>
-  {% if d.last_run %}<p class="muted">Останній прогін: <a href="/runs/{{ d.last_run.id }}">№{{ d.last_run.id }}</a>, {{ d.last_run.finished_at|ago }}</p>{% endif %}</div></div>
+  <p class="muted">{% if d.last_run %}Останній прогін: <a href="/runs/{{ d.last_run.id }}">№{{ d.last_run.id }}</a>, {{ d.last_run.finished_at|ago }}.{% endif %}
+    {% if next_run %}Автоперевірка всіх доменів: <b>{{ next_run.strftime('%d.%m %H:%M') }}</b>.{% endif %}</p></div></div>
 
 <div class="next-step">
   <div>

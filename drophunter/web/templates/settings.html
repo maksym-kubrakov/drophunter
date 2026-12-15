@@ -62,19 +62,15 @@
 </details>
 
 <div class="grid2">
-<details class="panel fold" id="schedule"><summary><h3>Розклад</h3></summary>
+<details class="panel fold" id="schedule"><summary><h3>Автоперевірка</h3></summary>
   <label class="switch"><input type="checkbox" name="schedule_enabled" role="switch" {% if s['schedule.enabled'] %}checked{% endif %}>
-    Автоматичний прогін щодня</label>
-  <p class="muted"><small>{% if next_run %}Наступний: <b>{{ next_run.strftime('%d.%m.%Y %H:%M') }}</b>.{% endif %}
-    Прогін перевіряє лише те, у чого минув термін (живі DNS — раз на {{ s['dns.ttl_alive_days'] }} дн., мертві — раз на
-    {{ s['dns.ttl_dead_days'] }}, вільні й watchlist — щодня), тож щоденний прогін швидкий і безкоштовний.
-    Якщо комп'ютер спав у цей час — прогін почнеться, щойно він прокинеться і Docker запуститься.</small></p>
+    Автоматично перевіряти всі домени раз на {{ s['schedule.every_days'] }} дн.</label>
+  <p class="muted"><small>{% if next_run %}Наступна: <b>{{ next_run.strftime('%d.%m.%Y %H:%M') }}</b>. {% endif %}
+    Нові вільні отримають плашку «🆕 Нещодавно звільнився». Якщо комп'ютер спав — перевірка почнеться, щойно він прокинеться.</small></p>
   <div class="grid-2col">
     <label>Час <input name="schedule_time" value="{{ s['schedule.time'] }}" placeholder="04:00" inputmode="numeric"></label>
     <label>Часовий пояс <input name="schedule_tz" value="{{ s['schedule.tz'] }}" placeholder="Europe/Kyiv"></label>
   </div>
-  <div class="seg">{% for d in WEEKDAYS %}<label><input type="checkbox" name="schedule_weekdays" value="{{ loop.index0 }}"
-    {% if loop.index0 in s['schedule.weekdays'] %}checked{% endif %}> {{ d }}</label>{% endfor %}</div>
   {% for key, f in fields.items() if key.startswith('schedule.') %}
     <label>{{ f[0] }} <input type="number" step="any" name="{{ key }}" value="{{ s[key] }}">
       <small class="muted">за замовчуванням {{ defaults[key] }}</small></label>

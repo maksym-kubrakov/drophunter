@@ -62,12 +62,11 @@ def dashboard(request: Request, me: Me = Depends(require_login), db: Session = D
     rem = [r for r in reminders.build(db, me) if r["href"] != nxt.get("href")]
     last = q("""SELECT id, stats->'diff' FROM runs WHERE status='done' AND stats ? 'diff'
                 ORDER BY id DESC LIMIT 1""").first()
-    done_today = q("""SELECT 1 FROM runs WHERE params->>'scheduled_for' = to_char(now() AT TIME ZONE :tz, 'YYYY-MM-DD')""",
-                   tz=str(st["schedule.tz"])).first() is not None
+    last_auto = q(schedule.LAST_SQL).scalar()
     return templates.TemplateResponse(request, "dashboard.html", {
         "d": data, "next": nxt, "nav": "dash", "reminders": rem,
         "last_diff": {"id": last[0], **(last[1] or {})} if last else None,
-        "next_run": schedule.next_run(st, done_today=done_today), "sched": st})
+        "next_run": schedule.upcoming(st, last_auto), "sched": st})
 
 
 @router.get("/reminders/count", response_class=HTMLResponse)

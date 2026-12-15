@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 BADGES = {
     "recommended": "🟢 Рекомендовано",
     "risky": "🔴 Ризиковано",
-    "new_drop": "🆕 Новий дроп",
+    "new_drop": "🆕 Нещодавно звільнився",
     "soon_free": "⏳ Скоро звільниться",
     "intercepted": "↩️ Перехоплено",
     "premium": "💎 Преміум-ціна",
@@ -101,6 +101,11 @@ def compute(d: dict, s: dict) -> tuple[int, dict, list[str], dict]:
     return score, {"parts": parts, "penalties": penalties, "ahrefs": has_ah}, badges, why
 
 
+def fresh_days(s: dict) -> int:
+    """Скільки днів тримати плашку «Нещодавно звільнився»: до наступної автоперевірки (+2 дні запасу)."""
+    return int(s.get("schedule.every_days") or 14) + 2
+
+
 SCOPE = ("d.norm_status = 'OK' AND (d.avail_status IS NOT NULL OR EXISTS (SELECT 1 FROM user_domains ud WHERE ud.domain_id = d.id) "
          "OR d.ah_fetched_at IS NOT NULL)")
 
@@ -119,13 +124,14 @@ def rescore(conn: psycopg.Connection, s: dict, ids: list[int] | None = None, run
                   ORDER BY e.at DESC LIMIT 1) AS dns_died,
                (SELECT to_char(e.at, 'YYYY-MM-DD') FROM domain_events e WHERE e.domain_id = d.id
                    AND e.kind = 'availability' AND e.to_state IN ('AVAILABLE','PREMIUM')
-                   AND e.at > now() - interval '7 days' ORDER BY e.at DESC LIMIT 1) AS freed_at,
+                   AND e.from_state IN ('TAKEN','SOON_FREE','RESERVED')
+                   AND e.at > now() - make_interval(days => %(fresh)s) ORDER BY e.at DESC LIMIT 1) AS freed_at,
                (SELECT e.from_state || ' → ' || e.to_state || ' ' || to_char(e.at, 'YYYY-MM-DD')
                   FROM domain_events e WHERE e.domain_id = d.id AND e.kind = 'availability'
                    AND e.from_state IN ('AVAILABLE','PREMIUM','SOON_FREE') AND e.to_state = 'TAKEN'
                    AND e.at > now() - interval '60 days' ORDER BY e.at DESC LIMIT 1) AS taken_ev
         FROM domains d WHERE {where}""",
-        {"ids": ids}).fetchall()
+        {"ids": ids, "fresh": fresh_days(s)}).fetchall()
     cols = ["id", "max_dr", "ah_dr", "ah_refdomains", "ah_refdomains_dofollow", "ah_traffic", "ah_linked_domains",
             "ah_fetched_at", "avail_status", "avail_expires_at", "prefilter_reasons", "old_badges", "networks", "dns_died",
             "freed_at", "taken_ev"]
@@ -134,8 +140,8 @@ def rescore(conn: psycopg.Connection, s: dict, ids: list[int] | None = None, run
         for r in rows:
             d = dict(zip(cols, r))
             if d["avail_status"] in ("AVAILABLE", "PREMIUM") and (d["dns_died"] or d["freed_at"]):
-                d["new_drop"] = (f"Нещодавно помер ({d['dns_died']})" if d["dns_died"]
-                                 else f"Звільнився {d['freed_at']}")
+                d["new_drop"] = (f"Сайт нещодавно перестав працювати ({d['dns_died']}), реєстр підтвердив: вільний"
+                                 if d["dns_died"] else f"Раніше був зайнятий, звільнився {d['freed_at']}")
             if d["avail_status"] == "TAKEN" and d["taken_ev"]:
                 d["intercepted"] = f"Хтось зареєстрував раніше: {d['taken_ev']}"
             score, parts, badges, why = compute(d, s)

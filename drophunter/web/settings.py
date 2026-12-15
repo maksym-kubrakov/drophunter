@@ -48,6 +48,7 @@ NUM_FIELDS = {
     "score.dr_inflated_rd": ("…при dofollow-донорах менше", int, 0, 100000),
     "score.pen_dr_inflated": ("…штраф", float, 0, 100),
     "score.pen_low_dofollow": ("Штраф: dofollow < 25% донорів", float, 0, 100),
+    "schedule.every_days": ("Перевіряти всі домени кожні, днів", int, 1, 90),
     "schedule.ahrefs_auto_units": ("Автопрогін: підтверджувати Ahrefs самому, якщо прогноз ≤, units (0 — завжди питати)", int, 0, 1_000_000),
     "schedule.confirm_expire_hours": ("Прогін чекає рішення щодо Ahrefs не довше, годин", int, 1, 240),
     "remind.watchlist_days": ("Нагадати, коли домен з watchlist звільняється протягом, днів", int, 0, 365),
@@ -87,7 +88,8 @@ def settings_page(request: Request, db: Session = Depends(get_db), saved: int = 
     by_geo = "\n".join(f"{g}: {', '.join(z)}" for g, z in sorted((s["prefilter.zones_by_geo"] or {}).items()))
     return templates.TemplateResponse(request, "settings.html", {
         "s": s, "fields": NUM_FIELDS, "defaults": DEFAULTS, "by_geo": by_geo, "saved": saved, "nav": "settings",
-        "ahrefs": ahrefs, "WEEKDAYS": schedule.WEEKDAYS, "next_run": schedule.next_run(s), "skip": skip})
+        "ahrefs": ahrefs, "next_run": schedule.upcoming(
+            s, db.execute(text(schedule.LAST_SQL)).scalar()), "skip": skip})
 
 
 @router.post("")
@@ -126,8 +128,6 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
         set_setting(db, "schedule.tz", tz)
     except Exception:  # noqa: BLE001
         errors.append(f"Часовий пояс «{tz}» невідомий (приклад: Europe/Kyiv)")
-    days = sorted({int(x) for x in form.getlist("schedule_weekdays") if str(x).isdigit() and int(x) < 7})
-    set_setting(db, "schedule.weekdays", days)
     from drophunter import skiplist
     lines = [ln.strip() for ln in str(form.get("skip_list", "")).splitlines() if ln.strip()]
     bad = skiplist.parse(lines)[3]

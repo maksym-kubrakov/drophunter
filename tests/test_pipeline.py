@@ -363,7 +363,7 @@ def test_ahrefs_confirm_approve_and_budget(world, monkeypatch):
 
 
 
-def test_schedule_tick_starts_once_a_day_and_expires_confirm(world):
+def test_schedule_tick_every_two_weeks_and_expires_confirm(world):
     from datetime import datetime, timedelta, timezone
 
     from drophunter import schedule
@@ -372,17 +372,19 @@ def test_schedule_tick_starts_once_a_day_and_expires_confirm(world):
     s = {**DEFAULTS, "schedule.enabled": True, "schedule.time": "03:00", "schedule.tz": "UTC"}
     day = datetime(2031, 5, 5, tzinfo=timezone.utc)           # майбутнє, щоб не перетнутись з іншими прогонами
     assert schedule.tick(world, {**s, "schedule.enabled": False}, day + timedelta(hours=5)) is None
-    assert schedule.tick(world, s, day + timedelta(hours=2)) is None           # ще не час
+    # перша автоперевірка — через 14 днів після першого завантаження (тут воно давно минуло → наздоганяємо)
     rid = schedule.tick(world, s, day + timedelta(hours=5))
     assert rid and schedule.tick(world, s, day + timedelta(hours=6)) is None    # не двічі за день
     run_pipeline(rid)
     st = world.execute("SELECT status, params, stats FROM runs WHERE id=%s", (rid,)).fetchone()
     assert st[0] == "done" and st[1]["scheduled"] and "diff" in st[2]
+    assert st[1]["scope"]["kind"] == "all" and st[1]["force_avail"]          # автоперевірка — усі домени
     # прогін, що чекає рішення щодо Ahrefs понад 20 год, закривається без Ahrefs і не блокує наступний день
     world.execute("""UPDATE runs SET status='confirm', started_at=%s,
                      stats = jsonb_set(stats, '{stages,ahrefs}', '{"status":"confirm"}') WHERE id=%s""",
                   (day + timedelta(hours=5), rid))
-    rid2 = schedule.tick(world, s, day + timedelta(days=1, hours=5))
+    assert schedule.tick(world, s, day + timedelta(days=13, hours=5)) is None   # раз на 14 днів
+    rid2 = schedule.tick(world, s, day + timedelta(days=14, hours=5))
     assert rid2 and rid2 != rid
     st = world.execute("SELECT status, stats->'stages'->'ahrefs'->>'status' FROM runs WHERE id=%s", (rid,)).fetchone()
     assert st == ("done", "expired")
@@ -603,3 +605,49 @@ def test_run_waits_out_short_registry_pause_and_finishes(world, monkeypatch):
     status, av = world.execute("SELECT status, stats->'stages'->'avail' FROM runs WHERE id=%s", (rid,)).fetchone()
     assert waited and status == "done" and av["deferred"] == 0 and av["done"] == 1, av
     world.execute("UPDATE service_state SET open_until = NULL, failures = 0")
+
+
+def test_paid_up_taken_domains_are_not_rechecked(world):
+    """Зайнятий домен, оплачений ще на рік, реєстр не питаємо навіть у «перевірити все» — це економить ліміти."""
+    from drophunter.pipeline.run import run_pipeline
+    # лише два домени в черзі (інші тести лишають «вічну паузу» сервісу на деяких відповідях)
+    saved = world.execute("SELECT id, prefilter_state FROM domains").fetchall()
+    world.execute("""UPDATE domains SET prefilter_state = CASE WHEN name IN ('multi-src.pl', 'example-drop.pl')
+                     THEN 'PASS' ELSE 'FAIL' END""")
+    world.execute("UPDATE domains SET dns_state = 'NXDOMAIN' WHERE name IN ('multi-src.pl', 'example-drop.pl')")
+    world.execute("""UPDATE domains SET avail_status = 'TAKEN', avail_checked_at = now() - interval '30 days',
+                     avail_expires_at = now() + interval '1 year' WHERE name = 'multi-src.pl'""")
+    world.execute("""UPDATE domains SET avail_status = 'TAKEN', avail_checked_at = now() - interval '30 days',
+                     avail_expires_at = now() + interval '10 days' WHERE name = 'example-drop.pl'""")
+
+    def run(scope):
+        world.execute("UPDATE service_state SET open_until = NULL, failures = 0")
+        FakeRegistryNet.calls = []
+        rid = world.execute("""INSERT INTO runs (kind, status, params, stats) VALUES ('pipeline','queued', %s, '{}')
+                               RETURNING id""", (psycopg_json({"only_avail": True, "force_avail": True,
+                                                               "scope": scope}),)).fetchone()[0]
+        t0 = world.execute("SELECT clock_timestamp()").fetchone()[0]
+        run_pipeline(rid)
+        return {n for (n,) in world.execute("SELECT name FROM domains WHERE avail_checked_at >= %s", (t0,)).fetchall()}
+
+    checked = run({"kind": "all"})
+    assert "multi-src.pl" not in checked and "example-drop.pl" in checked, checked
+    # обраний вручну — перевіряємо завжди
+    assert "multi-src.pl" in run({"kind": "names", "names": ["multi-src.pl"]})
+    for did, pf in saved:
+        world.execute("UPDATE domains SET prefilter_state = %s WHERE id = %s", (pf, did))
+
+
+def test_newly_freed_badge_only_for_previously_taken(world):
+    """«🆕 Нещодавно звільнився» — лише якщо домен раніше був зайнятий, а не просто вперше перевірений."""
+    from drophunter import scoring
+    from drophunter.settings_store import DEFAULTS
+    ids = dict(world.execute("SELECT name, id FROM domains WHERE name IN ('lowdr-drop.pl', 'x.tk')").fetchall())
+    world.execute("UPDATE domains SET avail_status = 'AVAILABLE' WHERE id = ANY(%s)", (list(ids.values()),))
+    world.execute("""INSERT INTO domain_events (domain_id, kind, from_state, to_state) VALUES
+                     (%s, 'availability', 'TAKEN', 'AVAILABLE'), (%s, 'availability', 'UNKNOWN', 'AVAILABLE')""",
+                  (ids["lowdr-drop.pl"], ids["x.tk"]))
+    scoring.rescore(world, {**DEFAULTS}, list(ids.values()))
+    badges = dict(world.execute("SELECT name, badges FROM domains WHERE id = ANY(%s)", (list(ids.values()),)).fetchall())
+    assert "new_drop" in badges["lowdr-drop.pl"] and "new_drop" not in (badges["x.tk"] or [])
+    assert scoring.BADGES["new_drop"] == "🆕 Нещодавно звільнився"

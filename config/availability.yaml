@@ -18,6 +18,9 @@ services:
   nask_list:  {rate: 1,    burst: 1,  concurrency: 1, cooldown: 600, max_cooldown: 7200, trip_after: 3}
   ahrefs:     {rate: 0.9,  burst: 1,  concurrency: 1, cooldown: 60,  max_cooldown: 1800, trip_after: 3}   # 60 запитів/хв (M4)
 
+# Зайнятий домен, оплачений надовго, не перевіряємо знову, доки до кінця терміну не лишиться N днів
+taken_recheck_days: 30
+
 # TTL результатів, годин (через скільки перевіряти знову)
 ttl_hours:
   AVAILABLE: 24

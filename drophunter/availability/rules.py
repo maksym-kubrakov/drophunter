@@ -62,6 +62,11 @@ def service_cfg(kind: str) -> dict:
     return {**base, **((load().get("services") or {}).get(kind) or {})}
 
 
+def taken_recheck_days() -> int:
+    """За скільки днів до кінця оплаченого терміну знову перевіряти зайнятий домен."""
+    return int(load().get("taken_recheck_days", 30))
+
+
 def ttl_hours() -> dict:
     return {"AVAILABLE": 24, "TAKEN": 168, "SOON_FREE": 24, "PREMIUM": 168, "RESERVED": 720, "UNKNOWN": 0,
             **(load().get("ttl_hours") or {})}
