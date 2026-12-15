@@ -1,3 +1,4 @@
+import os
 import re
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -29,6 +30,7 @@ NUM_FIELDS = {
     "prefilter.min_networks": ("…з різних мереж видань не менше", int, 1, 1000),
     "prefilter.template_min_sources": ("Шаблонне посилання: джерел однієї мережі від", int, 2, 1000),
     "prefilter.template_max_dr": ("…і DR не більше", float, 0, 100),
+    "dynadot.batch": ("Dynadot: доменів в одному запиті (звичайний акаунт — 5)", int, 1, 20),
     "ahrefs.budget_run": ("Бюджет на один прогін, units", int, 0, 10_000_000),
     "ahrefs.budget_month": ("Бюджет на місяць, units", int, 0, 100_000_000),
     "ahrefs.cache_days": ("Не тягнути повторно метрики, свіжіші за, днів", int, 1, 365),
@@ -78,6 +80,10 @@ def settings_page(request: Request, db: Session = Depends(get_db), saved: int = 
               "row_cost": conf.row_cost(), "fields": conf.load()["fields"], "min_cost": conf.load()["min_cost"],
               "month_used": float(month_used[0]), "month_requests": month_used[1], "usage": usage,
               "limits": get_setting(db, "ahrefs.limits") or {}}
+    from drophunter.availability import dynadot as dyn
+    dynadot = {"key_source": dyn.key_source(s), "check": get_setting(db, "dynadot.check") or {},
+               "last_error": db.execute(text("""SELECT last_error FROM service_state WHERE service='dynadot'
+                                                AND last_fail_at > coalesce(last_ok_at, 'epoch')""")).scalar()}
     from drophunter import skiplist
     skip = {"list": "\n".join(s["skip.list"] if s["skip.list"] is not None else skiplist.DEFAULT_LIST),
             "info": get_setting(db, "skip.tranco_info") or {}, "error": s["skip.tranco_error"],
@@ -88,7 +94,7 @@ def settings_page(request: Request, db: Session = Depends(get_db), saved: int = 
     by_geo = "\n".join(f"{g}: {', '.join(z)}" for g, z in sorted((s["prefilter.zones_by_geo"] or {}).items()))
     return templates.TemplateResponse(request, "settings.html", {
         "s": s, "fields": NUM_FIELDS, "defaults": DEFAULTS, "by_geo": by_geo, "saved": saved, "nav": "settings",
-        "ahrefs": ahrefs, "next_run": schedule.upcoming(
+        "ahrefs": ahrefs, "dynadot": dynadot, "next_run": schedule.upcoming(
             s, db.execute(text(schedule.LAST_SQL)).scalar()), "skip": skip})
 
 
@@ -136,6 +142,13 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
                       + " (формат: google.* · x.com · *.gov.pl)")
     else:
         set_setting(db, "skip.list", lines)
+    dkey = str(form.get("dynadot_api_key", "")).strip()
+    if form.get("dynadot_clear_key") == "on":
+        set_setting(db, "dynadot.api_key", "")
+        set_setting(db, "dynadot.check", {})
+    elif dkey:
+        set_setting(db, "dynadot.api_key", dkey)
+        set_setting(db, "dynadot.check", {})
     new_key = str(form.get("ahrefs_api_key", "")).strip()
     if form.get("ahrefs_clear_key") == "on":
         set_setting(db, "ahrefs.api_key", "")
@@ -177,6 +190,45 @@ def ahrefs_check(db: Session = Depends(get_db)):
     res["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     set_setting(db, "ahrefs.limits", res)
     return RedirectResponse("/settings?saved=3#ahrefs", status_code=303)
+
+
+@router.post("/dynadot/check")
+def dynadot_check(db: Session = Depends(get_db)):
+    """Один безкоштовний пошук (2 відомі домени), щоб переконатися, що ключ працює."""
+    import asyncio
+    from datetime import datetime, timezone
+
+    from drophunter.availability import dynadot as dyn
+    from drophunter.availability.net import Net
+
+    key = os.environ.get("DYNADOT_API_KEY", "").strip() or str(all_settings(db).get("dynadot.api_key") or "").strip()
+
+    async def probe():
+        async with Net() as net:
+            r = await net.get(dyn.request_url(["google.com", "google.pl"]),
+                              headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+        if r.code in (401, 403):
+            return {"error": f"Dynadot не прийняв ключ (HTTP {r.code}). Перевірте, що вставлено API Key, а не Secret, "
+                             "і що доступ до API увімкнено в акаунті."}
+        if r.code != 200:
+            return {"error": f"Dynadot відповів HTTP {r.code}: {r.text[:200]}"}
+        found = dyn.parse(r.text)
+        if not found:
+            return {"error": f"Незрозуміла відповідь Dynadot: {r.text[:200]}"}
+        bad = [n for n, it in found.items() if it.get("details_error_message")]
+        note = "· .pl: " + ("не підтримується цим акаунтом" if "google.pl" in bad else "підтримується")
+        return {"ok": True, "note": note}
+
+    if not key:
+        res = {"error": "Ключ не задано"}
+    else:
+        try:
+            res = asyncio.run(probe())
+        except Exception as e:  # noqa: BLE001
+            res = {"error": f"{type(e).__name__}: {e}"[:300]}
+    res["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    set_setting(db, "dynadot.check", res)
+    return RedirectResponse("/settings?saved=5#dynadot", status_code=303)
 
 
 @router.post("/renormalize")

@@ -301,3 +301,26 @@ def test_rdap_summary(fx):
 
 def test_whois_status_camelcase(fx):
     assert "client hold" in whois_statuses(fx("whois_co_taken.txt"))
+
+
+# ---------- Dynadot (реєстратор) ----------
+
+def test_dynadot_interpret_only_trusts_registry_answers():
+    from drophunter.availability import dynadot
+    raw = "{}"
+    assert dynadot.interpret({"available": "yes", "source": "registry", "confidence": "high"}, raw).final.status == AVAILABLE
+    assert dynadot.interpret({"available": True, "premium": "yes", "source": "registry"}, raw).final.status == "PREMIUM"
+    # звичайна відповідь без source (параметр timeout недоступний) — теж від реєстру
+    assert dynadot.interpret({"domain_name": "a.pl", "available": "Yes"}, raw).final.status == AVAILABLE
+    assert dynadot.interpret({"available": "No"}, raw).fallback.status == "TAKEN"
+    assert dynadot.interpret({"details_error_message": "Registry connection busy"}, raw).final is None
+    # з кешу або непевно — не «вільний», а запит до реєстру зони
+    assert dynadot.interpret({"available": "yes", "source": "cache"}, raw).final is None
+    assert dynadot.interpret({"available": "yes", "source": "registry", "confidence": "low"}, raw).final is None
+    taken = dynadot.interpret({"available": "no", "source": "registry"}, raw)
+    assert taken.final is None and taken.fallback.status == "TAKEN"
+    # зона, якої Dynadot не продає / помилка
+    assert dynadot.interpret({"available": "no", "details_error_message": "unsupported tld"}, raw).fallback is None
+    assert dynadot.interpret(None, raw).final is None
+    found = dynadot.parse('{"code":200,"data":{"domain_result_list":[{"domain_name":"A.pl","available":"yes"}]}}')
+    assert "a.pl" in found

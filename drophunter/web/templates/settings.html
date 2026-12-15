@@ -90,6 +90,32 @@
 </div>
 
 <div class="grid2">
+<details class="panel fold" id="dynadot" open><summary><h3>Dynadot — швидка перевірка доступності</h3></summary>
+  {% if saved == 5 %}<p class="msg ok">Перевірено.</p>{% endif %}
+  <p class="muted"><small>Реєстратор питає реєстри зон своїм каналом — без пауз NASK та інших публічних сервісів.
+    Перевіряє будь-які зони, які продає Dynadot, пакетами по {{ s['dynadot.batch'] }} домени(ів) щосекунди.
+    Купівель немає — лише пошук «вільний / зайнятий». Без ключа працюють тільки реєстри зон (повільно).</small></p>
+  <table class="kv">
+    <tr><th>Ключ</th><td>{% if dynadot.key_source %}<span class="badge done">задано</span> <span class="muted">({{ dynadot.key_source }})</span>
+      {% else %}<span class="badge err">не задано</span>{% endif %}</td></tr>
+    {% set D = dynadot.check %}
+    {% if D.get('error') %}<tr><th>Перевірка ключа</th><td class="err-text">{{ D.error }}</td></tr>
+    {% elif D %}<tr><th>Перевірка ключа</th><td><span class="badge done">працює</span> {{ D.get('note') or '' }}
+      <span class="muted">({{ (D.get('checked_at') or '')[:16]|replace('T', ' ') }} UTC)</span></td></tr>{% endif %}
+    {% if dynadot.last_error %}<tr><th>Остання помилка</th><td class="err-text"><small>{{ dynadot.last_error }}</small></td></tr>{% endif %}
+  </table>
+  {% if dynadot.key_source %}<button type="submit" form="dynadot-check" class="small ghost">Перевірити ключ (безкоштовно)</button>{% endif %}
+  {% if dynadot.key_source != '.env' %}
+  <label>{{ 'Замінити ключ' if dynadot.key_source else 'API Key' }}
+    <input type="password" name="dynadot_api_key" autocomplete="off" placeholder="dynadot.com → Tools → API → API Key"></label>
+  {% if dynadot.key_source %}<label><input type="checkbox" name="dynadot_clear_key"> Видалити збережений ключ</label>{% endif %}
+  {% else %}<p class="muted"><small>Ключ задано в <code>.env</code> (DYNADOT_API_KEY) — змінюється там.</small></p>{% endif %}
+  {% for key, f in fields.items() if key.startswith('dynadot.') %}
+    <label>{{ f[0] }} <input type="number" step="any" name="{{ key }}" value="{{ s[key] }}">
+      <small class="muted">за замовчуванням {{ defaults[key] }}</small></label>
+  {% endfor %}
+</details>
+
 <details class="panel fold" id="ahrefs" open><summary><h3>Ahrefs API</h3></summary>
   {% if saved == 3 %}<p class="msg ok">Перевірено.</p>{% endif %}
   <table class="kv">
@@ -145,6 +171,7 @@
 </form>
 
 <form method="post" action="/settings/ahrefs/check" id="ahrefs-check"></form>
+<form method="post" action="/settings/dynadot/check" id="dynadot-check"></form>
 
 <h3>Обслуговування</h3>
 <p class="muted"><small>Потрібно лише після ручної зміни файлу <code>config/normalize.yaml</code>.</small></p>

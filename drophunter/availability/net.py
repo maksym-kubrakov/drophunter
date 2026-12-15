@@ -35,9 +35,9 @@ class Net:
         if self._client:
             await self._client.aclose()
 
-    async def get(self, url: str) -> HttpReply:
+    async def get(self, url: str, headers: dict | None = None) -> HttpReply:
         assert self._client is not None, "використовуйте `async with Net()`"
-        r = await self._client.get(url)
+        r = await self._client.get(url, headers=headers)
         return HttpReply(r.status_code, r.text, {k.lower(): v for k, v in r.headers.items()})
 
     async def whois(self, server: str, query: str) -> str:

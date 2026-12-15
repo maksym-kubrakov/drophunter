@@ -24,6 +24,9 @@ DEFAULTS = {
     "prefilter.zones_geo_cc": True,
     # Додаткові зони для конкретних гео: {"PL": ["de"], "RO": ["md"]}
     "prefilter.zones_by_geo": {},
+    # --- Dynadot (реєстратор: швидка перевірка доступності) ---
+    "dynadot.api_key": "",             # або DYNADOT_API_KEY у .env (має пріоритет)
+    "dynadot.batch": 5,                # доменів в одному запиті (звичайний акаунт — 5, Bulk — 10, Super Bulk — 20)
     # --- Ahrefs (M4) ---
     "ahrefs.api_key": "",              # або AHREFS_API_KEY у .env (має пріоритет)
     "ahrefs.budget_run": 1000,         # units на один прогін (план невідомий → консервативно)

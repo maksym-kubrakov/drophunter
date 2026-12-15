@@ -1,6 +1,7 @@
 """Інтеграційний тест воронки (DNS на фейковому резолвері → кандидати → префільтр).
 Потрібна тестова БД (TEST_DATABASE_URL), інакше пропускається."""
 import asyncio
+import json
 import os
 import threading
 from datetime import datetime, timedelta, timezone
@@ -94,9 +95,20 @@ class FakeRegistryNet:
     async def __aexit__(self, *exc):
         return None
 
-    async def get(self, url):
+    DYNADOT: dict = {}      # домен → запис bulk_search (якщо тест вмикає Dynadot)
+
+    async def get(self, url, headers=None):
+        from urllib.parse import parse_qs, urlparse
+
         from drophunter.availability.net import HttpReply
         FakeRegistryNet.calls.append(url)
+        if url.startswith("https://api.dynadot.com/"):
+            assert headers and headers["Authorization"].startswith("Bearer ")
+            names = parse_qs(urlparse(url).query)["domain_name_list"][0].split(",")
+            assert len(names) <= 5
+            items = [{"domain_name": n, **self.DYNADOT.get(n, {"available": "no", "source": "registry"})}
+                     for n in names]
+            return HttpReply(200, json.dumps({"code": 200, "data": {"domain_result_list": items}}), {})
         code, text, headers = self.REPLIES.get(url, (500, "no fixture", {}))
         return HttpReply(code, text, headers)
 
@@ -651,3 +663,52 @@ def test_newly_freed_badge_only_for_previously_taken(world):
     badges = dict(world.execute("SELECT name, badges FROM domains WHERE id = ANY(%s)", (list(ids.values()),)).fetchall())
     assert "new_drop" in badges["lowdr-drop.pl"] and "new_drop" not in (badges["x.tk"] or [])
     assert scoring.BADGES["new_drop"] == "🆕 Нещодавно звільнився"
+
+
+def test_dynadot_answers_fast_and_covers_registry_pauses(world, monkeypatch):
+    """З ключем Dynadot: вільний — одразу за відповіддю реєстру через Dynadot (NASK не питаємо);
+    зайнятий, коли NASK на паузі, — пишемо «зайнятий (Dynadot)», а не відкладаємо."""
+    from drophunter.pipeline.run import run_pipeline
+    monkeypatch.setenv("DYNADOT_API_KEY", "test-key")
+    monkeypatch.setitem(FakeRegistryNet.REPLIES, FakeRegistryNet.NASK + "multi-src.pl", (429, "", {"retry-after": "3600"}))
+    monkeypatch.setattr(FakeRegistryNet, "DYNADOT", {
+        "example-drop.pl": {"available": "yes", "premium": "no", "source": "registry", "confidence": "high"},
+        "multi-src.pl": {"available": "no", "source": "registry", "confidence": "high"}})
+    saved = world.execute("SELECT id, prefilter_state, avail_status FROM domains").fetchall()
+    world.execute("""UPDATE domains SET prefilter_state = CASE WHEN name IN ('multi-src.pl', 'example-drop.pl')
+                     THEN 'PASS' ELSE 'FAIL' END""")
+    world.execute("""UPDATE domains SET dns_state = 'NXDOMAIN', avail_status = NULL, avail_expires_at = NULL
+                     WHERE name IN ('multi-src.pl', 'example-drop.pl')""")
+    world.execute("UPDATE service_state SET open_until = NULL, failures = 0")
+    rid = world.execute("""INSERT INTO runs (kind, status, params, stats) VALUES ('pipeline','queued', %s, '{}')
+                           RETURNING id""", (psycopg_json({"only_avail": True, "force_avail": True,
+                                                           "scope": {"kind": "all"}}),)).fetchone()[0]
+    run_pipeline(rid)
+    got = {n: (st, src) for n, st, src in world.execute(
+        "SELECT name, avail_status, avail_source FROM domains WHERE name IN ('multi-src.pl', 'example-drop.pl')")}
+    assert got["example-drop.pl"] == ("AVAILABLE", "dynadot"), got
+    assert got["multi-src.pl"] == ("TAKEN", "dynadot"), got
+    assert not any(c.endswith("/example-drop.pl") for c in FakeRegistryNet.calls if "dns.pl" in c)
+    stats = world.execute("SELECT stats FROM runs WHERE id = %s", (rid,)).fetchone()[0]
+    assert stats["stages"]["avail"]["deferred"] == 0
+    for did, pf, av in saved:
+        world.execute("UPDATE domains SET prefilter_state = %s WHERE id = %s", (pf, did))
+
+
+def test_dynadot_taken_vs_public_free_is_unknown(world, monkeypatch):
+    """Dynadot «зайнятий», а RDAP+WHOIS «вільний» → не «вільний», а «невідомо, перевірте вручну»."""
+    from drophunter.pipeline.run import run_pipeline
+    monkeypatch.setenv("DYNADOT_API_KEY", "test-key")
+    monkeypatch.setattr(FakeRegistryNet, "DYNADOT", {"example-drop.pl": {"available": "no", "source": "registry"}})
+    saved = world.execute("SELECT id, prefilter_state FROM domains").fetchall()
+    world.execute("UPDATE domains SET prefilter_state = CASE WHEN name = 'example-drop.pl' THEN 'PASS' ELSE 'FAIL' END")
+    world.execute("UPDATE domains SET dns_state = 'NXDOMAIN' WHERE name = 'example-drop.pl'")
+    world.execute("UPDATE service_state SET open_until = NULL, failures = 0")
+    rid = world.execute("""INSERT INTO runs (kind, status, params, stats) VALUES ('pipeline','queued', %s, '{}')
+                           RETURNING id""", (psycopg_json({"only_avail": True, "force_avail": True,
+                                                           "scope": {"kind": "all"}}),)).fetchone()[0]
+    run_pipeline(rid)
+    st = world.execute("SELECT avail_status FROM domains WHERE name = 'example-drop.pl'").fetchone()[0]
+    assert st == "UNKNOWN"
+    for did, pf in saved:
+        world.execute("UPDATE domains SET prefilter_state = %s WHERE id = %s", (pf, did))
